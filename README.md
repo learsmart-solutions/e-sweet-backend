@@ -51,6 +51,8 @@ You need Node 22+ (see `.nvmrc`), npm, git and access to the e'sweet Neon projec
    npm run db:migrate
    ```
 
+   To start again from a clean copy of `preview`, reset your branch from its parent in the Neon console.
+
 6. **Run the API**
 
    ```sh
@@ -74,11 +76,11 @@ Safeguards against using production data by accident:
 - **No production credentials in `.dev.vars`.** Production connection strings live only in Neon and in the production Hyperdrive config.
 - **The migration guard checks the database itself, not just its label.** `drizzle.config.ts` holds the production Neon endpoint ID, which isn't secret. Any database command whose host starts with it, or whose `DATABASE_BRANCH` is `production`, is refused unless `CONFIRM_PRODUCTION_DB=production` is set for that one command. Commands are also refused when `DATABASE_URL` and `DATABASE_BRANCH` come from different places (one from the shell, one from `.dev.vars`), or while the endpoint ID is still the placeholder. Any non-production branch name is accepted.
 - **The Worker sees only the secrets listed in `wrangler.jsonc` under `secrets.required`.** The local database settings in `.dev.vars` stay with local tools. Worker code reaches the database only through `c.env.HYPERDRIVE.connectionString`, which behaves the same locally and when deployed.
-- **Always deploy with `--env preview|staging|production`.** The top-level config has a placeholder Hyperdrive ID, so a deploy without `--env` should fail. This is not yet verified; it will be confirmed when the Hyperdrive configs are first created.
+- **Always deploy with `--env preview|staging|production`.** Without `--env`, Wrangler only warns ("no target environment was specified") and carries on. The top-level config's placeholder Hyperdrive ID should then make the deploy fail, but this is not yet verified; it will be confirmed when the Hyperdrive configs are first created.
 
 Setting up a Hyperdrive config (once per environment, from that branch's direct connection string): `npx wrangler hyperdrive create e-sweet-<env> --connection-string="..." --caching-disabled`. Turn caching off so that order status and sold-out flags are never read from a stale cache. Then put the returned ID in `wrangler.jsonc` and run `npm run types`. Hyperdrive IDs are not secret.
 
-Secrets for deployed environments are set once per environment with `npx wrangler secret put <NAME> --env <env>`. Each task that needs a secret adds its name to `secrets.required` in `wrangler.jsonc` (top level and every env) and to `.dev.vars.example`. Deployed environments don't need `DATABASE_*` or `CLOUDFLARE_HYPERDRIVE_*`. Use test keys everywhere except production.
+Secrets for deployed environments are set once per environment with `npx wrangler secret put <NAME> --env <env>`. Note that `secret put` deploys a new version of that environment's Worker straight away. Each task that needs a secret adds its name to `secrets.required` in `wrangler.jsonc` (top level and every env) and to `.dev.vars.example`. Once a name is in `secrets.required`, `wrangler deploy` for an environment fails until that secret is set there, so set it before the first deploy. Deployed environments don't need `DATABASE_*` or `CLOUDFLARE_HYPERDRIVE_*`. Use test keys everywhere except production.
 
 ## Scripts
 
