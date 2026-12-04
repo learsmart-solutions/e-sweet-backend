@@ -5,9 +5,23 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+
+  // Top level = local development only (`npm run dev`). Always deploy with --env.
+  // Locally, Hyperdrive connects to CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE
+  // from .dev.vars (the preview Neon branch); the id below is never used and never deployed.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "local-dev-only" }],
+
+  // Bindings are not inherited by environments, so each one names its own Hyperdrive config.
+  // Each Hyperdrive config points at the Neon branch of the same name (see README).
   "env": {
-    "preview": {},
-    "staging": {},
-    "production": {},
+    "preview": {
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PREVIEW>" }],
+    },
+    "staging": {
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_STAGING>" }],
+    },
+    "production": {
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PRODUCTION>" }],
+    },
   },
 }
