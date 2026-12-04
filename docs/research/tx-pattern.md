@@ -19,13 +19,13 @@ Status: approved by Ola, 4 Dec 2026.
 | Fit | Visible in every signature; same idea as midday. | Hides what review must check. | Couples the modules together. |
 
 **Choice: lifecycle from route to repo.**
-1. **Middleware** adds a lazy `getDb()`. On first use it builds `new pg.Client(c.env.HYPERDRIVE.connectionString)`, connects, wraps it in `drizzle()`, and ends it with `c.executionCtx.waitUntil(client.end())`. There is one client per request and nothing at module scope. Routes that don't touch the database open nothing.
-2. **Route** calls one service function: `svc(getDb(), actor, input)`.
-3. **Entry service** (the module owning the action) runs `withTx(exec, fn)`, which is `exec.transaction(fn)` plus error mapping. This is the only place a transaction starts.
+1. **Middleware** adds a lazy, async `c.var.getDb()`. On first use it builds `new pg.Client(c.env.HYPERDRIVE.connectionString)` (5 s connect and 10 s query timeouts), connects, wraps it in `drizzle()`, and ends it after the response with `c.executionCtx.waitUntil(client.end())`, also when the connection failed. There is one client per request, shared by every `getDb()` call in it, and nothing at module scope. Routes that don't touch the database open nothing.
+2. **Route** calls one service function: `svc(await c.var.getDb(), actor, input)`.
+3. **Entry service** (the module owning the action) runs `withTx(exec, fn, { constraints })`, which is `exec.transaction(fn)` plus error mapping. `constraints` maps unique-constraint names to domain errors, e.g. `{ users_phone_key: { code: 'PHONE_TAKEN', field: 'phone' } }`. A `23505` on a listed constraint becomes that `AppError`. Any other database error passes through unchanged and becomes `INTERNAL_ERROR` at the HTTP edge. This is the only place a transaction starts.
 4. Inside, it calls its own **repo** `(tx, …)` and **other modules through their `index.ts`** with the same `tx`: `promotions.claimCoupon(tx, …)`. Cross-module write functions are typed `(tx: Tx, …)` and never call `withTx`. Repos take `Executor = Db | Tx`.
 5. On return, **commit**, then the route sends JSON. Outside calls run after commit, through the outbox, never inside a transaction.
 
-**On Workers and Hyperdrive.** Keep transactions short: database awaits only, because the pinned connection blocks the pool (about 20 connections on Free). Read Committed. Concurrent requests use separate clients and transactions; a conditional update (`WHERE status = $from`), a unique constraint or `SELECT … FOR UPDATE` decides the winner, and the loser gets a domain error. No `SET` outside a transaction, and only `pg_advisory_xact_lock`. Hyperdrive caching is already off.
+**On Workers and Hyperdrive.** Keep transactions short: database awaits only, because the pinned connection blocks the pool (about 20 connections on Free). There is no server-side `statement_timeout` yet; the client's 10 s query timeout is the only limit. Read Committed. Concurrent requests use separate clients and transactions; a conditional update (`WHERE status = $from`), a unique constraint or `SELECT … FOR UPDATE` decides the winner, and the loser gets a domain error. No `SET` outside a transaction, and only `pg_advisory_xact_lock`. Hyperdrive caching is already off.
 
 **Failure cases.**
 - A throw rolls back everything, other modules' writes included.
@@ -34,8 +34,9 @@ Status: approved by Ola, 4 Dec 2026.
 - `40P01` deadlock maps to `INTERNAL_ERROR`. Prevent it by always locking rows in the same order.
 
 **Test isolation (integration, `tests/integration`, Node + `pg` against Postgres 17).**
-- CI uses the `postgres:17` service container (`esweet_test`). Locally, use a dedicated test database, never your `dev-<name>` branch; the production guard refuses the production host.
-- `globalSetup` runs migrations once. `fileParallelism: false`, because there is one database.
+- CI uses the `postgres:17` service container (`esweet_test`). Locally, use a dedicated test database, never your `dev-<name>` branch. `DATABASE_URL` is read from the shell only (never `.dev.vars`), and the harness refuses any host other than localhost and any database whose name doesn't end in `_test`.
+- The harness applies the migrations on each test file's first connection; drizzle skips those already applied. There is no `globalSetup`, because Vitest also ran it for unit-only runs, which then needed a database. `fileParallelism: false` for every test file, because there is one database. This also makes unit runs slower: about 9 s instead of 5 s.
+- Until module tables exist, the tests use test-only tables in an `it_harness` schema that the test files create and drop. These are never part of the migrations.
 - **Default: rollback per test.** A helper opens an outer transaction and passes it to the service as `exec`. The service's `withTx` becomes a savepoint, and the helper throws a sentinel at the end, so nothing is committed.
 - **Concurrency and commit tests** (`*.concurrent.test.ts`) need two real connections, so they commit for real and `TRUNCATE … CASCADE` the tables they touched in `afterEach`.
 
@@ -48,4 +49,13 @@ Status: approved by Ola, 4 Dec 2026.
 6. Type test: a cross-module write function rejects a bare `Db`.
 7. A non-database route opens no client; a database route calls `end()` through `waitUntil`.
 8. A rollback-per-test run leaves zero rows behind (checked from a second connection).
-9. Staging: a request that times out mid-transaction leaves no rows.
+9. Staging: a request that times out mid-transaction leaves no rows. **Not run yet:** this needs staging.
+
+**Changed during implementation (4 Dec 2026).** Each change is reflected in the text above:
+- `getDb()` is async, and the client has connect and query timeouts.
+- `withTx` takes an optional constraint map for known unique violations.
+- Migrations run in the harness, not in `globalSetup`. `fileParallelism: false` applies to unit files too.
+- The test database must be on localhost and have a name ending in `_test`. Its URL is read from the shell only.
+- Test-only tables live in an `it_harness` schema.
+- No `statement_timeout` yet.
+- Test 2 also proves the writes reached Postgres before the rollback: the rows are visible inside the transaction, a write transaction ID is assigned, and `pg_xact_status` reports `aborted` afterwards.

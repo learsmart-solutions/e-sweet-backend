@@ -19,10 +19,13 @@ Status: approved by Ola, 4 Dec 2026.
 **Choice: A, the handoff's shape.** `Content-Type: application/json`, status always set.
 - `code` is stable UPPER_SNAKE. `message` is safe to show. `field` is always present, `null` when no single field is to blame. `requestId` is on every error.
 - No `fields` array: one field per error, and the frontend checks the whole form before sending.
-- Codes: sign-in (`EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `USE_GOOGLE` 409, `EMAIL_NOT_VERIFIED`, `INVALID_ID_TOKEN`, `CODE_INVALID`, `CODE_EXPIRED`, `CODE_LOCKED`, `PHONE_TAKEN`, `INVALID_PHONE`, `REFERRAL_CODE_INVALID`, `REFERRAL_CODE_LOCKED`, `PROFILE_INCOMPLETE`), general (`VALIDATION_ERROR` 422, `UNAUTHENTICATED` 401, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500), plus `FORBIDDEN` 403, `NOT_FOUND` 404 (also for another user's resource), `CONFLICT` 409, `INVALID_STATE_TRANSITION` 409, `IDEMPOTENCY_KEY_REUSED` 422, `PAYLOAD_TOO_LARGE` 413, `UNSUPPORTED_MEDIA_TYPE` 415, `DEPENDENCY_UNAVAILABLE` 503. Status comes from the code table, never from the caller.
+- Codes: sign-in (`EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `USE_GOOGLE` 409, `EMAIL_NOT_VERIFIED`, `INVALID_ID_TOKEN`, `CODE_INVALID`, `CODE_EXPIRED`, `CODE_LOCKED`, `PHONE_TAKEN`, `INVALID_PHONE`, `REFERRAL_CODE_LOCKED`, `PROFILE_INCOMPLETE`; statuses as in the customer auth contract), general (`VALIDATION_ERROR` 422, `UNAUTHENTICATED` 401, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500), plus `FORBIDDEN` 403, `NOT_FOUND` 404 (also for another user's resource), `CONFLICT` 409, `INVALID_STATE_TRANSITION` 409, `IDEMPOTENCY_KEY_REUSED` 422, `PAYLOAD_TOO_LARGE` 413, `UNSUPPORTED_MEDIA_TYPE` 415, `DEPENDENCY_UNAVAILABLE` 503. Status comes from the code table, never from the caller. `REFERRAL_CODE_INVALID` stays out of the code table until its status is agreed; neither the contract nor this note gives one.
+- Where they come from. A failed Zod check gives `VALIDATION_ERROR` (422): `field` is the first failing path (e.g. `contact.phone`) and `message` is the schema's own message. Malformed JSON also gives `VALIDATION_ERROR`, with `field: null`. A body that isn't JSON gives `UNSUPPORTED_MEDIA_TYPE` (415). Hono's own error messages are never passed on. Unknown routes give `NOT_FOUND`. A missing or invalid configuration key gives `INTERNAL_ERROR`, and only the key's name is logged.
+- Code layout: `AppError` and the code table are in `src/shared/errors.ts`; the Hono handler (`onError`, `notFound`) is in `src/http/errorHandler.ts`.
+- One exception: the `/api/health/db` probe answers 503 with `{ "status": "not ok" }`, not the error envelope. It is for monitoring, not for the apps.
 - Request ID: always our own `crypto.randomUUID()`; the client's header is ignored. Sent as `X-Request-Id`, copied onto error responses.
 
-**Logging.** *Legal obligations (NDPA):* collect and keep only what the purpose needs (s.24(1)(c), (d)); secure it (s.24(2), s.39); be able to erase on request (s.34); report breaches in 72 h (s.40), and personal data in logs widens what a breach covers. *Our extra safeguards (not required by law):* an allow-list logger (`requestId`, `event`, `method`, route pattern, `status`, `durationMs`, `userId`, `role`, entity ids, `errorCode`, `pgCode`, `constraint`, `job`, `count`); a backstop that drops any value matching an email or Nigerian phone pattern; no headers, bodies, query strings or raw URLs; never Postgres `message`/`detail` or `err.cause`; CR/LF stripped, values capped; the logger never throws.
+**Logging.** *Legal obligations (NDPA):* collect and keep only what the purpose needs (s.24(1)(c), (d)); secure it (s.24(2), s.39); be able to erase on request (s.34); report breaches in 72 h (s.40), and personal data in logs widens what a breach covers. *Our extra safeguards (not required by law):* an allow-list logger (`requestId`, `event`, `method`, route pattern, `status`, `durationMs`, `userId`, `role`, entity ids, `errorCode`, `pgCode`, `constraint`, `job`, `count`, plus `errorName` and `configKey`). `errorName` and `configKey` only take values from fixed lists. `errorName` is a known class name, and anything else is logged as `OtherError`, because a custom class can be named anything. `configKey` is one of the Worker's config key names. Then a backstop that drops any value matching an email or Nigerian phone pattern; no headers, bodies, query strings or raw URLs; never Postgres `message`/`detail` or `err.cause`; CR/LF stripped, values capped; the logger never throws.
 
 **Audit row.** `audit_log(id, at, actor_id, actor_role, action, entity_type, entity_id, before jsonb, after jsonb, request_id)`. Written by `audit.record(tx, entry)` in the caller's transaction, so it commits or rolls back with the change. Insert only. Personal fields (names, emails, phones) are stored as `"[changed]"` markers, never values, so erasure (s.34) never has to touch audit rows.
 
@@ -31,9 +34,19 @@ Status: approved by Ola, 4 Dec 2026.
 **Test plan** (written before the code)
 1. Every code gives its status and the exact shape above; `field` is `null`, never missing.
 2. `throw "x"`, `throw null` and a Postgres error give `INTERNAL_ERROR` with the fixed message and no detail.
-3. An incoming `X-Request-Id: a\nb` is ignored; the header matches `requestId` in the body, including on 404 and 500.
-4. Log leak tests, feeding a fake console: nested objects (`{order:{customer:{phone}}}`), arrays, `Authorization` and `Cookie` headers, a JSON request body, a Zod issue with `received`, `err.cause` and a pg error `detail` holding an email and `+234…` number, keys like `msisdn`, and a circular object. The output holds no email, phone, token or name, and the request still succeeds.
-5. An unknown log key is a type error (`@ts-expect-error`).
-6. Audit: the row is written in the same tx; a thrown error after `record` leaves no row; a staff email change stores `"[changed]"`, not the email.
+3. An incoming `X-Request-Id` is ignored; the header matches `requestId` in the body, including on 404 and 500. The test sends an encoded `%0D%0A` value, because the fetch API refuses to build a header containing a raw CR or LF, so a raw `a\nb` can't reach the Worker that way.
+4. Log leak tests, feeding a fake console: nested objects (`{order:{customer:{phone}}}`), arrays, `Authorization` and `Cookie` headers, a JSON request body, a Zod issue with `received`, `err.cause` and a pg error `detail` holding an email and `+234…` number, keys like `msisdn`, and a circular object. The output holds no email, phone, token or name, and the request still succeeds. Also tested: a custom error whose name holds an email, a person's name or a token is logged as `OtherError`, and a `configKey` holding anything but a real key name is dropped.
+5. An unknown log key is a type error (`@ts-expect-error`), and so is an unknown `configKey` value.
+6. Audit: the row is written in the same tx; a thrown error after `record` leaves no row; a staff email change stores `"[changed]"`, not the email. **Not built yet:** this comes with staff sign-in.
+
+**Changed during implementation (4 Dec 2026).** Each change is reflected in the text above:
+- `REFERRAL_CODE_INVALID` is left out until it has a status.
+- How validation, JSON, content-type and config failures map to codes.
+- The handler lives in `src/http`.
+- The health probe's 503 body.
+- `errorName` and `configKey` added to the logger, both limited to fixed lists.
+- The request-ID test uses an encoded value.
+- The audit part isn't built yet.
+
 
 **For Heritage:** the handoff gives `USE_GOOGLE` as 401; this uses 409, because the password isn't wrong, the account just signs in another way.
