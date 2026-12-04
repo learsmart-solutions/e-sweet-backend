@@ -1,0 +1,26 @@
+{
+  "forbidden": [
+    {
+      "name": "no-module-internals",
+      "comment": "A module may use another module only through its index.ts (CLAUDE.md section 5, rule 1).",
+      "severity": "error",
+      "from": { "path": "^src/modules/([^/]+)/" },
+      "to": {
+        "path": "^src/modules/[^/]+/",
+        "pathNot": ["^src/modules/$1/", "^src/modules/[^/]+/index\.ts$"]
+      }
+    },
+    {
+      "name": "shared-not-modules",
+      "comment": "shared/ never imports from modules/ (CLAUDE.md section 5, rule 5).",
+      "severity": "error",
+      "from": { "path": "^src/shared/" },
+      "to": { "path": "^src/modules/" }
+    }
+  ],
+  "options": {
+    "doNotFollow": { "path": "node_modules" },
+    "tsPreCompilationDeps": true,
+    "tsConfig": { "fileName": "tsconfig.json" }
+  }
+}

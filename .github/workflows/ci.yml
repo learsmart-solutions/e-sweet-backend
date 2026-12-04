@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, typecheck, unit tests
+    name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -28,3 +28,53 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm run deps:check
+
+      - name: Migrations match the schema
+        run: |
+          if ! ls src/modules/*/tables.ts >/dev/null 2>&1; then
+            echo "No src/modules/*/tables.ts yet; nothing to compare."
+            exit 0
+          fi
+          npm run db:generate
+          changes="$(git ls-files --others --modified --exclude-standard db/migrations)"
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            echo "::error::Schema changed without a committed migration. Run npm run db:generate and commit the result."
+            exit 1
+          fi
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: esweet_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway container that only exists for this job; not a secret.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/esweet_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      # test:int passes with no test files (--passWithNoTests) only while tests/integration is
+      # empty. Remove that flag in the PR that adds the first integration test, so a run that
+      # finds no tests fails CI from then on.
+      - run: npm run test:int
