@@ -1,6 +1,6 @@
 ## Task
 
-<!-- Task ID from docs/BUILD_PLAN.md, and one or two sentences on what this PR does. -->
+<!-- Task ID from the build plan, and one or two sentences on what this PR does. -->
 
 ## Changes
 
@@ -18,7 +18,7 @@ npm test          →
 
 ## Review checklist
 
-<!-- Walk docs/REVIEW_CHECKLIST.md item by item: Pass / Fail / N/A (with a reason). -->
+<!-- Walk the review checklist item by item: Pass / Fail / N/A (with a reason). -->
 
 1. Did it build the right thing:
 2. Structure and boundaries:
