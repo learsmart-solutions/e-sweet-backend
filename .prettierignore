@@ -4,3 +4,5 @@ package-lock.json
 db/migrations
 *.md
 worker-configuration.d.ts
+# Specs and notes, mostly kept local; formatted by hand.
+docs/
