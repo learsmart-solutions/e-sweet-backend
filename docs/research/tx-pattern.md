@@ -2,7 +2,7 @@
 
 Status: approved by Ola, 4 Dec 2026.
 
-Task 1.1 (C06/07) · Makes `foundations.md` part A concrete. **This is the only transaction pattern; later modules reuse it, not a second one.**
+**This is the only transaction pattern; later modules reuse it, not a second one.**
 
 **Problem.** One business action (place an order: order, coupon claim, payment attempt, outbox row) spans modules and must commit or fail as one. Workers can't keep a database connection between requests, and every query goes through Hyperdrive to Neon.
 
@@ -16,14 +16,14 @@ Task 1.1 (C06/07) · Makes `foundations.md` part A concrete. **This is the only 
 | | A. Pass `tx` explicitly (chosen) | B. `AsyncLocalStorage` implicit tx | C. Unit-of-work object |
 |---|---|---|---|
 | Risk | Passing `db` where `tx` was meant; blocked by types below. | You can't see from a signature whether code is in a transaction. | One object knows every module's repos, which breaks module boundaries. |
-| Fit | Matches CLAUDE.md §5.3 and midday. | Hides what review must check. | Conflicts with §5.1. |
+| Fit | Visible in every signature; same idea as midday. | Hides what review must check. | Couples the modules together. |
 
 **Choice: lifecycle from route to repo.**
 1. **Middleware** adds a lazy `getDb()`. On first use it builds `new pg.Client(c.env.HYPERDRIVE.connectionString)`, connects, wraps it in `drizzle()`, and ends it with `c.executionCtx.waitUntil(client.end())`. There is one client per request and nothing at module scope. Routes that don't touch the database open nothing.
 2. **Route** calls one service function: `svc(getDb(), actor, input)`.
 3. **Entry service** (the module owning the action) runs `withTx(exec, fn)`, which is `exec.transaction(fn)` plus error mapping. This is the only place a transaction starts.
 4. Inside, it calls its own **repo** `(tx, …)` and **other modules through their `index.ts`** with the same `tx`: `promotions.claimCoupon(tx, …)`. Cross-module write functions are typed `(tx: Tx, …)` and never call `withTx`. Repos take `Executor = Db | Tx`.
-5. On return, **commit**, then the route sends JSON. Outside calls run after commit, through the outbox (§5.6).
+5. On return, **commit**, then the route sends JSON. Outside calls run after commit, through the outbox, never inside a transaction.
 
 **On Workers and Hyperdrive.** Keep transactions short: database awaits only, because the pinned connection blocks the pool (about 20 connections on Free). Read Committed. Concurrent requests use separate clients and transactions; a conditional update (`WHERE status = $from`), a unique constraint or `SELECT … FOR UPDATE` decides the winner, and the loser gets a domain error. No `SET` outside a transaction, and only `pg_advisory_xact_lock`. Hyperdrive caching is already off.
 
