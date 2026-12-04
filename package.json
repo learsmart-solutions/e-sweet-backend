@@ -13,15 +13,19 @@
     "types": "wrangler types",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:check": "drizzle-kit check",
+    "db:migrate": "drizzle-kit migrate",
+    "deploy:staging": "wrangler deploy --env staging"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.23"
+    "hono": "^4.13.23",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.16.0",
     "prettier": "^3.10.2",

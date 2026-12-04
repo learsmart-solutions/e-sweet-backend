@@ -39,11 +39,11 @@ You need Node 22+ (see `.nvmrc`), npm, git and access to the e'sweet Neon projec
 4. **Check the target without touching the database**
 
    ```sh
-   npx drizzle-kit check
+   npm run db:check
    # drizzle-kit target: Neon branch "dev-ola", host ep-xxxx-xxxx.<region>.aws.neon.tech, database neondb (from .dev.vars)
    ```
 
-   `check` never connects to the database; it only reads the local migration files (and creates an empty `db/migrations/meta/_journal.json` if there isn't one yet). Compare the host with the endpoint ID that the Neon console shows for your `dev-<your-name>` branch. If they don't match, fix `.dev.vars` before going on. If the line says `shell environment`, `DATABASE_URL` and `DATABASE_BRANCH` are set in your shell and override `.dev.vars`: unset them unless you meant it.
+   `check` never connects to the database; it only reads the local migration files. Compare the host with the endpoint ID that the Neon console shows for your `dev-<your-name>` branch. If they don't match, fix `.dev.vars` before going on. If the line says `shell environment`, `DATABASE_URL` and `DATABASE_BRANCH` are set in your shell and override `.dev.vars`: unset them unless you meant it.
 
 5. **Migrate**
 
@@ -60,6 +60,8 @@ You need Node 22+ (see `.nvmrc`), npm, git and access to the e'sweet Neon projec
    ```
 
 7. **Hit the health check.** Open <http://localhost:8787/api/health> or run `curl http://localhost:8787/api/health`. You should get `{"status":"ok"}`.
+
+   To check the database connection too, open <http://localhost:8787/api/health/db>: `{"status":"ok"}`, or `{"status":"not ok"}` with a 503 if the database can't be reached. This check only exists locally and on staging; everywhere else it returns 404.
 
 ## Environments and databases
 
@@ -82,6 +84,54 @@ Setting up a Hyperdrive config (once per environment, from that branch's direct 
 
 Secrets for deployed environments are set once per environment with `npx wrangler secret put <NAME> --env <env>`. Note that `secret put` deploys a new version of that environment's Worker straight away. Each task that needs a secret adds its name to `secrets.required` in `wrangler.jsonc` (top level and every env) and to `.dev.vars.example`. Once a name is in `secrets.required`, `wrangler deploy` for an environment fails until that secret is set there, so set it before the first deploy. Deployed environments don't need `DATABASE_*` or `CLOUDFLARE_HYPERDRIVE_*`. Use test keys everywhere except production.
 
+## Deploy to staging
+
+Staging runs merged code only: deploy from an up-to-date `main`, never from a feature branch. Nothing here touches production. Commands are for Git Bash; `read -rs` takes a pasted value without showing it or saving it in your shell history. Never paste a connection string into a command line, a commit, a PR or a chat.
+
+**Once, before the first deploy**
+
+1. `npx wrangler login`, then `npx wrangler whoami`: it must show the e'sweet Cloudflare account.
+2. Put the production Neon endpoint ID in `drizzle.config.ts` (`PRODUCTION_ENDPOINT_ID`). Until then, every database command is refused, staging included.
+3. Create the staging Hyperdrive config from the Neon `staging` branch's **direct** (non-pooled) connection string:
+
+   ```sh
+   read -rs STAGING_DB_URL   # paste, press Enter; nothing is shown
+   npx wrangler hyperdrive create e-sweet-staging --connection-string="$STAGING_DB_URL" --caching-disabled
+   ```
+
+   Put the returned ID in `wrangler.jsonc` under `env.staging`, run `npm run types`, and commit both through a PR. (Or create the config in the Cloudflare dashboard, which keeps the string off your command line entirely.)
+4. Check the config points at staging: `npx wrangler hyperdrive get <id>`. Its origin host must start with the `staging` branch's endpoint ID in the Neon console.
+
+**Each deploy**
+
+```sh
+git switch main && git pull
+npm ci && npm run lint && npm run typecheck && npm test
+
+# Migrations: both values from the shell, so the guard accepts them
+export DATABASE_BRANCH=staging
+read -rs DATABASE_URL && export DATABASE_URL   # staging direct string
+npm run db:check      # must print: Neon branch "staging", host ep-<staging endpoint>…; stop if not
+npm run db:migrate
+unset DATABASE_URL DATABASE_BRANCH STAGING_DB_URL
+
+npm run deploy:staging
+```
+
+Secrets: none yet (`secrets.required` is empty). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version.
+
+**Is this staging?**
+
+- The deploy output names the Worker `e-sweet-api-staging` and lists `APP_ENV ("staging")` and the staging Hyperdrive ID.
+- `curl -i https://e-sweet-api-staging.<subdomain>.workers.dev/api/health` returns `{"status":"ok"}`.
+- `curl -i https://e-sweet-api-staging.<subdomain>.workers.dev/api/health/db` returns `{"status":"ok"}`. This check is switched off (404) everywhere except staging and local, so a 200 here can't be production.
+
+**Rollback**
+
+- Worker: `npx wrangler deployments list --env staging`, then `npx wrangler rollback --env staging`. This doesn't touch the database. After the very first deploy there is nothing to roll back to; `npx wrangler delete --env staging` removes the staging Worker instead.
+- Database: drizzle migrations only go forward. To undo one on staging, restore the `staging` branch to a point in time before it, or reset it from its parent, in the Neon console; then fix the migration in a new PR.
+- Hyperdrive: `npx wrangler hyperdrive delete <id>` and create it again.
+
 ## Scripts
 
 | Command | What it does |
@@ -93,7 +143,9 @@ Secrets for deployed environments are set once per environment with `npx wrangle
 | `npm run types` | Regenerate `worker-configuration.d.ts` (Worker bindings) after changing `wrangler.jsonc` |
 | `npm test` | Unit tests (Vitest) |
 | `npm run db:generate` | Generate a migration from the schema |
+| `npm run db:check` | Print the target database and check migrations, without connecting |
 | `npm run db:migrate` | Apply migrations |
+| `npm run deploy:staging` | Deploy to staging (`wrangler deploy --env staging`) |
 
 ## Project structure
 
