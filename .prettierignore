@@ -3,3 +3,4 @@ package-lock.json
 .wrangler
 db/migrations
 *.md
+worker-configuration.d.ts

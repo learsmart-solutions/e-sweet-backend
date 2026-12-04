@@ -21,55 +21,64 @@ You need Node 22+ (see `.nvmrc`), npm, git and access to the e'sweet Neon projec
    npm ci
    ```
 
-2. **Create `.dev.vars`**
+2. **Create your own database branch.** In the Neon console, create a branch named `dev-<your-name>` (e.g. `dev-ola`) from **`preview`**. Each developer has their own, so your migrations never change what preview links see.
+
+3. **Create `.dev.vars`**
 
    ```sh
    cp .dev.vars.example .dev.vars
    ```
 
-   In the Neon console, open the **`preview`** branch, click **Connect** and copy the **direct** (non-pooled) connection string. In `.dev.vars`:
-   - `DATABASE_BRANCH=preview`
+   On your `dev-<your-name>` branch, click **Connect** and copy the **direct** (non-pooled) connection string. In `.dev.vars`:
+   - `DATABASE_BRANCH=dev-<your-name>`
    - `DATABASE_URL=` the string you copied
    - `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=` the same string
 
-   You can leave the other names empty until a task needs them. `.dev.vars` is git-ignored; never commit it or paste its values anywhere.
+   `.dev.vars` is git-ignored; never commit it or paste its values anywhere.
 
-3. **Check the target, then migrate.** Every `drizzle-kit` command except `generate` prints its target first:
+4. **Check the target without touching the database**
+
+   ```sh
+   npx drizzle-kit check
+   # drizzle-kit target: Neon branch "dev-ola", host ep-xxxx-xxxx.<region>.aws.neon.tech, database neondb (from .dev.vars)
+   ```
+
+   `check` never connects to the database; it only reads the local migration files (and creates an empty `db/migrations/meta/_journal.json` if there isn't one yet). Compare the host with the endpoint ID that the Neon console shows for your `dev-<your-name>` branch. If they don't match, fix `.dev.vars` before going on. If the line says `shell environment`, `DATABASE_URL` and `DATABASE_BRANCH` are set in your shell and override `.dev.vars`: unset them unless you meant it.
+
+5. **Migrate**
 
    ```sh
    npm run db:migrate
-   # drizzle-kit target: Neon branch "preview", host ep-xxxx-xxxx.<region>.aws.neon.tech, database neondb (DATABASE_URL from .dev.vars)
    ```
 
-   Check that the host starts with the endpoint ID shown for the `preview` branch in the Neon console. If it doesn't, press Ctrl+C and fix `.dev.vars`. If the line says `shell environment`, a `DATABASE_URL` in your shell is taking precedence over `.dev.vars`: unset it unless you meant it.
-
-4. **Run the API**
+6. **Run the API**
 
    ```sh
    npm run dev
    ```
 
-5. **Hit the health check.** Open <http://localhost:8787/api/health> or run `curl http://localhost:8787/api/health`. You should get `{"status":"ok"}`.
+7. **Hit the health check.** Open <http://localhost:8787/api/health> or run `curl http://localhost:8787/api/health`. You should get `{"status":"ok"}`.
 
 ## Environments and databases
 
-| Where it runs | Wrangler env | Neon branch | How it connects |
-| --- | --- | --- | --- |
-| Your machine (`npm run dev`) | none (top level) | `preview` | `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` in `.dev.vars` |
-| Preview links | `preview` | `preview` | Hyperdrive config `<HYPERDRIVE_ID_PREVIEW>` |
-| Staging | `staging` | `staging` | Hyperdrive config `<HYPERDRIVE_ID_STAGING>` |
-| Production | `production` | `production` | Hyperdrive config `<HYPERDRIVE_ID_PRODUCTION>` |
+| Where it runs | Wrangler env | Neon branch | How it connects | Migrated from |
+| --- | --- | --- | --- | --- |
+| Your machine (`npm run dev`) | none (top level) | `dev-<your-name>`, from `preview` | `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` in `.dev.vars` | your working branch |
+| Preview links | `preview` | `preview` | Hyperdrive config `<HYPERDRIVE_ID_PREVIEW>` | merged code only |
+| Staging | `staging` | `staging` | Hyperdrive config `<HYPERDRIVE_ID_STAGING>` | merged code only |
+| Production | `production` | `production` | Hyperdrive config `<HYPERDRIVE_ID_PRODUCTION>` | merged code only |
 
 Safeguards against using production data by accident:
 
-- Local development never uses a deployed Hyperdrive config. `npm run dev` connects only to the string in `.dev.vars`, and Wrangler refuses to start if that string is missing. Don't run `wrangler dev --remote`.
-- Production credentials never go in `.dev.vars`. Production connection strings live only in Neon and in the production Hyperdrive config.
-- `drizzle-kit` commands (migrate, push, studio) print the branch and host before doing anything. They refuse when `DATABASE_BRANCH=production` unless `CONFIRM_PRODUCTION_DB=production` is also set for that one command. `DATABASE_BRANCH` is a label you set, so the host check in step 3 is the real verification.
-- Always deploy with `--env preview|staging|production`. The top-level config uses a placeholder Hyperdrive ID, so a deploy without `--env` fails.
+- **Local dev never uses a deployed Hyperdrive config.** `npm run dev` connects only to the string in `.dev.vars`, and Wrangler refuses to start if that string is missing. Don't run `wrangler dev --remote`.
+- **No production credentials in `.dev.vars`.** Production connection strings live only in Neon and in the production Hyperdrive config.
+- **The migration guard checks the database itself, not just its label.** `drizzle.config.ts` holds the production Neon endpoint ID, which isn't secret. Any database command whose host starts with it, or whose `DATABASE_BRANCH` is `production`, is refused unless `CONFIRM_PRODUCTION_DB=production` is set for that one command. Commands are also refused when `DATABASE_URL` and `DATABASE_BRANCH` come from different places (one from the shell, one from `.dev.vars`), or while the endpoint ID is still the placeholder. Any non-production branch name is accepted.
+- **The Worker sees only the secrets listed in `wrangler.jsonc` under `secrets.required`.** The local database settings in `.dev.vars` stay with local tools. Worker code reaches the database only through `c.env.HYPERDRIVE.connectionString`, which behaves the same locally and when deployed.
+- **Always deploy with `--env preview|staging|production`.** The top-level config has a placeholder Hyperdrive ID, so a deploy without `--env` should fail. This is not yet verified; it will be confirmed when the Hyperdrive configs are first created.
 
-Setting up a Hyperdrive config (once per environment, from that branch's direct connection string): `npx wrangler hyperdrive create e-sweet-<env> --connection-string="..." --caching-disabled`. Turn caching off so that order status and sold-out flags are never read from a stale cache. Then put the returned ID in `wrangler.jsonc`. Hyperdrive IDs are not secret.
+Setting up a Hyperdrive config (once per environment, from that branch's direct connection string): `npx wrangler hyperdrive create e-sweet-<env> --connection-string="..." --caching-disabled`. Turn caching off so that order status and sold-out flags are never read from a stale cache. Then put the returned ID in `wrangler.jsonc` and run `npm run types`. Hyperdrive IDs are not secret.
 
-Secrets for deployed environments are set once per environment with `npx wrangler secret put <NAME> --env <env>`. The names are listed in `.dev.vars.example` under "Secrets for later tasks". Deployed environments don't need `DATABASE_*` or `CLOUDFLARE_HYPERDRIVE_*` secrets. Use Paystack test keys everywhere except production.
+Secrets for deployed environments are set once per environment with `npx wrangler secret put <NAME> --env <env>`. Each task that needs a secret adds its name to `secrets.required` in `wrangler.jsonc` (top level and every env) and to `.dev.vars.example`. Deployed environments don't need `DATABASE_*` or `CLOUDFLARE_HYPERDRIVE_*`. Use test keys everywhere except production.
 
 ## Scripts
 
@@ -79,6 +88,7 @@ Secrets for deployed environments are set once per environment with `npx wrangle
 | `npm run lint` | ESLint + Prettier check |
 | `npm run format` | Format all files with Prettier |
 | `npm run typecheck` | TypeScript, no emit |
+| `npm run types` | Regenerate `worker-configuration.d.ts` (Worker bindings) after changing `wrangler.jsonc` |
 | `npm test` | Unit tests (Vitest) |
 | `npm run db:generate` | Generate a migration from the schema |
 | `npm run db:migrate` | Apply migrations |

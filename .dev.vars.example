@@ -1,20 +1,15 @@
 # Copy to .dev.vars (git-ignored) and fill in. Names only here, never real values.
-# Local development uses the Neon "preview" branch. Never put production credentials here.
+# Never put production credentials here.
 
-# --- Local only (deployed environments get the database through Hyperdrive) ---
-# Label of the Neon branch the two strings below point at: write "preview".
+# --- Local database: your own Neon branch, dev-<your-name>, created from "preview" ---
+# These are for local tools only. The Worker never sees them (wrangler.jsonc lists the
+# secrets it gets under "secrets.required"); Worker code uses HYPERDRIVE.connectionString.
+
+# The Neon branch name, e.g. dev-ola.
 DATABASE_BRANCH=
-# Neon "preview" branch, direct (non-pooled) connection string. Used by drizzle-kit.
+# That branch's direct (non-pooled) connection string. Used by drizzle-kit.
 DATABASE_URL=
 # Same string as DATABASE_URL. Wrangler uses it in place of Hyperdrive during `npm run dev`.
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=
 
-# --- Secrets for later tasks (also set per environment with `wrangler secret put`) ---
-# Use test/sandbox keys locally, never live ones.
-BETTER_AUTH_SECRET=
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-PAYSTACK_SECRET_KEY=
-SMS_API_KEY=
-EMAIL_API_KEY=
-SENTRY_DSN=
+# Worker secrets are added here by the task that first needs them.
