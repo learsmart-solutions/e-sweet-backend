@@ -147,6 +147,7 @@ Secrets: none yet (`secrets.required` is empty). When a task adds a name, set it
 | `npm run db:generate` | Generate a migration from the schema |
 | `npm run db:check` | Print the target database and check migrations, without connecting |
 | `npm run db:migrate` | Apply migrations |
+| `npm run db:seed` | Load the sample menu and store settings (never production; safe to run twice) |
 | `npm run deploy:staging` | Deploy to staging (`wrangler deploy --env staging`) |
 
 ### Integration tests
