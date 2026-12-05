@@ -1,0 +1,36 @@
+{
+  "forbidden": [
+    {
+      "name": "no-module-internals",
+      "comment": "A module may use another module only through its index.ts (see Project structure in the README).",
+      "severity": "error",
+      "from": { "path": "^src/modules/([^/]+)/" },
+      "to": {
+        "path": "^src/modules/[^/]+/",
+        "pathNot": ["^src/modules/$1/", "^src/modules/[^/]+/index[.]ts$"]
+      }
+    },
+    {
+      "name": "no-module-internals-from-outside",
+      "comment": "Code outside src/modules (http, jobs, adapters, index.ts) also uses a module only through its index.ts.",
+      "severity": "error",
+      "from": { "path": "^src/", "pathNot": "^src/modules/" },
+      "to": {
+        "path": "^src/modules/[^/]+/",
+        "pathNot": "^src/modules/[^/]+/index[.]ts$"
+      }
+    },
+    {
+      "name": "shared-has-no-dependencies",
+      "comment": "shared/ has no business rules and imports nothing from modules/, http/, adapters/ or jobs/.",
+      "severity": "error",
+      "from": { "path": "^src/shared/" },
+      "to": { "path": "^src/(modules|http|adapters|jobs)/" }
+    }
+  ],
+  "options": {
+    "doNotFollow": { "path": "node_modules" },
+    "tsPreCompilationDeps": true,
+    "tsConfig": { "fileName": "tsconfig.json" }
+  }
+}
