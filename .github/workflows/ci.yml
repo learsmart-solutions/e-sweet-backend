@@ -30,6 +30,11 @@ jobs:
       - run: npm test
       - run: npm run deps:check
 
+      - name: Worker types match wrangler.jsonc
+        run: |
+          npm run types
+          git diff --exit-code worker-configuration.d.ts
+
       - name: Migrations match the schema
         run: |
           if ! ls src/modules/*/tables.ts >/dev/null 2>&1; then
