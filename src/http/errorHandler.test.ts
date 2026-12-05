@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigError } from '../shared/config';
 import { AppError, ERROR_CODES, ERROR_STATUS, type ErrorCode } from '../shared/errors';
 import { createApp } from './app';
-import { errorResponse } from './openapi';
+import { errorResponse, jsonBody } from './openapi';
 
 const EMAIL = 'ada.obi@example.com';
 const PHONE = '+2348031234567';
@@ -13,17 +13,12 @@ const createThing = createRoute({
   method: 'post',
   path: '/things',
   request: {
-    body: {
-      required: true,
-      content: {
-        'application/json': {
-          schema: z.object({
-            name: z.string().min(1, 'Enter a name.'),
-            contact: z.object({ phone: z.string().regex(/^\+234\d{10}$/, 'Enter a valid phone.') }),
-          }),
-        },
-      },
-    },
+    body: jsonBody(
+      z.object({
+        name: z.string().min(1, 'Enter a name.'),
+        contact: z.object({ phone: z.string().regex(/^\+234\d{10}$/, 'Enter a valid phone.') }),
+      }),
+    ),
   },
   responses: {
     201: {
@@ -34,7 +29,21 @@ const createThing = createRoute({
   },
 });
 
+const createStrictThing = createRoute({
+  method: 'post',
+  path: '/strict-things',
+  request: { body: jsonBody(z.strictObject({ name: z.string() })) },
+  responses: {
+    201: {
+      description: 'Created.',
+      content: { 'application/json': { schema: z.object({ ok: z.boolean() }) } },
+    },
+    422: errorResponse('Invalid input.'),
+  },
+});
+
 const app = createApp((api) => {
+  api.openapi(createStrictThing, (c) => c.json({ ok: true }, 201));
   api.get('/throw/app/:code', (c) => {
     throw new AppError(c.req.param('code') as ErrorCode);
   });
@@ -148,7 +157,7 @@ describe('error shape', () => {
     expect(errorLine).toMatchObject({
       level: 'error',
       errorCode: 'INTERNAL_ERROR',
-      pgCode: '23505',
+      driverCode: '23505',
       constraint: 'users_email_key',
       requestId: body.error.requestId,
     });
@@ -255,6 +264,34 @@ describe('validation', () => {
       field: 'contact.phone',
       message: 'Enter a valid phone.',
     });
+  });
+
+  it('uses the fixed message when the schema has none, never Zod English', async () => {
+    const { body } = await post(JSON.stringify({ name: 42, contact: { phone: PHONE } }));
+
+    expect(body.error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      field: 'name',
+      message: 'Some of the details are not valid.',
+    });
+  });
+
+  it('does not echo an unknown key the client chose', async () => {
+    const { body, text } = await call('/api/strict-things', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Jollof', [EMAIL]: 1 }),
+    });
+
+    expect(body.error.code).toBe('VALIDATION_ERROR');
+    expect(body.error.message).toBe('Some of the details are not valid.');
+    expect(text).not.toContain(EMAIL);
+  });
+
+  it('validates a body sent without a Content-Type', async () => {
+    const res = await app.request('/api/things', { method: 'POST', body: '{}' });
+
+    expect(res.status).not.toBe(201);
   });
 
   it('never echoes the input back or logs it', async () => {

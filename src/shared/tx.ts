@@ -21,6 +21,11 @@ const UNIQUE_VIOLATION = '23505';
  * Tx (e.g. in a test), it opens a savepoint instead.
  *
  * Keep fn to database work only: no outside calls while the transaction is open.
+ *
+ * One request has one pg client, so await database calls one after another. Concurrent calls on
+ * the same client misbehave: a select run next to an open transaction runs inside it; two
+ * concurrent withTx calls share one BEGIN, so the first COMMIT commits both and one rollback
+ * undoes both; two concurrent savepoints are both named sp1.
  */
 export const withTx = async <T>(
   exec: Executor,
@@ -31,9 +36,9 @@ export const withTx = async <T>(
     return await exec.transaction(fn);
   } catch (error) {
     if (error instanceof AppError) throw error;
-    const { pgCode, constraint } = errorFacts(error);
+    const { driverCode, constraint } = errorFacts(error);
     const known = constraint === undefined ? undefined : options.constraints?.[constraint];
-    if (pgCode === UNIQUE_VIOLATION && known) {
+    if (driverCode === UNIQUE_VIOLATION && known) {
       throw new AppError(known.code, { field: known.field });
     }
     // Anything else reaches the error handler, which answers INTERNAL_ERROR.

@@ -65,7 +65,7 @@ export type LogFields = {
   errorCode?: string;
   /** An error's class name; anything not in KNOWN_ERROR_NAMES is logged as OtherError. */
   errorName?: string;
-  pgCode?: string;
+  driverCode?: string;
   constraint?: string;
   job?: string;
   count?: number;
@@ -86,7 +86,7 @@ const ALLOWED: Record<keyof LogFields, 'string' | 'number'> = {
   entityId: 'string',
   errorCode: 'string',
   errorName: 'string',
-  pgCode: 'string',
+  driverCode: 'string',
   constraint: 'string',
   job: 'string',
   count: 'number',

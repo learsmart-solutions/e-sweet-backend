@@ -115,12 +115,21 @@ describe('withTx with real commits', () => {
         return taken.length;
       });
 
-    const results = await Promise.all([
-      take(first.db, 0.3),
-      new Promise((resolve) => setTimeout(resolve, 50)).then(() => take(second.db, 0)),
+    const timed = async (exec: Executor, holdSeconds: number) => {
+      const started = performance.now();
+      const taken = await take(exec, holdSeconds);
+      return { taken, ms: performance.now() - started };
+    };
+    const [winner, loser] = await Promise.all([
+      timed(first.db, 0.3),
+      new Promise((resolve) => setTimeout(resolve, 50)).then(() => timed(second.db, 0)),
     ]);
 
-    expect(results.sort()).toEqual([0, 1]);
+    expect([winner.taken, loser.taken].sort()).toEqual([0, 1]);
+    expect(winner.taken).toBe(1);
+    // The second update started 50 ms in and could only finish after the first released its
+    // row lock (~300 ms). If it did not wait, this would be near zero.
+    expect(loser.ms).toBeGreaterThanOrEqual(200);
     const rows = await observer.db.select().from(jobs);
     expect(rows).toEqual([{ id: 1, status: 'taken' }]);
   });

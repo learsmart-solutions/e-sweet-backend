@@ -43,6 +43,7 @@
                   "CODE_LOCKED",
                   "PHONE_TAKEN",
                   "INVALID_PHONE",
+                  "REFERRAL_CODE_INVALID",
                   "REFERRAL_CODE_LOCKED",
                   "PROFILE_INCOMPLETE"
                 ]

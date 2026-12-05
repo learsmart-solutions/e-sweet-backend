@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Db } from '../shared/db';
-import { AppError, ERROR_CODES } from '../shared/errors';
+import { AppError, ERROR_CODES, defaultMessage } from '../shared/errors';
 import { appEnvOf, type AppEnvName } from '../shared/config';
 
 /** What every handler can read from the context. */
@@ -8,23 +8,46 @@ export type AppEnv = {
   Bindings: Env;
   Variables: {
     requestId: string;
-    /** The request's database handle; connects on first call. */
+    /** The request's database handle; connects on first call. Await database calls one at a time. */
     getDb: () => Promise<Db>;
   };
 };
 
+// Zod's built-in messages are developer English ("Invalid input: expected string, received
+// number") and can echo what the client sent (`Unrecognized key: "..."`). Anything a schema
+// doesn't word itself gets the fixed validation message instead. Messages a schema sets
+// (`z.string().min(8, 'Password must ...')`) are untouched. This is global to Zod on purpose:
+// it is the one place that guarantees it.
+z.config({ customError: () => defaultMessage('VALIDATION_ERROR') });
+
+// A client can choose some keys that end up in a path (e.g. a record). Only plain paths are
+// reported as `field`; anything else becomes null.
+const SAFE_FIELD = /^[A-Za-z0-9_.]{1,60}$/;
+
 /**
  * Turns a failed Zod check into VALIDATION_ERROR, blaming the first field that failed.
- * The message is the schema's own message; the input is never echoed or logged.
+ * The message is the schema's own message, or the fixed default; the input is never echoed or
+ * logged.
  */
 export const validationHook = (
   result: { success: true } | { success: false; error: z.ZodError },
 ): void => {
   if (result.success) return;
   const issue = result.error.issues[0];
-  const field = issue && issue.path.length > 0 ? issue.path.join('.') : null;
+  const path = issue ? issue.path.join('.') : '';
+  const field = SAFE_FIELD.test(path) ? path : null;
   throw new AppError('VALIDATION_ERROR', issue ? { field, message: issue.message } : { field });
 };
+
+/**
+ * A JSON request body that is always validated. Use this instead of writing `body` by hand: in
+ * zod-openapi a body without `required: true` and without a Content-Type skips validation and
+ * hands the handler `{}` typed as valid.
+ */
+export const jsonBody = <T extends z.ZodType>(schema: T) => ({
+  required: true as const,
+  content: { 'application/json': { schema } },
+});
 
 /** Every router is made here, so validation failures always use the error shape. */
 export const createRouter = () => new OpenAPIHono<AppEnv>({ defaultHook: validationHook });

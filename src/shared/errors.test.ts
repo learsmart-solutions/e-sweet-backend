@@ -64,7 +64,7 @@ describe('errorFacts', () => {
 
     expect(errorFacts(wrapped)).toEqual({
       errorName: 'Error',
-      pgCode: '23505',
+      driverCode: '23505',
       constraint: 'users_phone_key',
     });
   });

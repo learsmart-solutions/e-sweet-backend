@@ -12,8 +12,8 @@
     "typecheck": "tsc --noEmit",
     "deps:check": "depcruise src --config .dependency-cruiser.json",
     "types": "wrangler types",
-    "test": "vitest run --dir src",
-    "test:int": "vitest run --dir tests/integration",
+    "test": "vitest run --project unit",
+    "test:int": "vitest run --project integration",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "db:migrate": "drizzle-kit migrate",
@@ -37,6 +37,7 @@
     "prettier": "^3.10.2",
     "typescript": "~6.0",
     "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
   }

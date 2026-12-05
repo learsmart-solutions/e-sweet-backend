@@ -110,7 +110,7 @@ describe('GET /api/health/db', () => {
     expect(JSON.parse(body)).toEqual({ status: 'not ok' });
     const failed = loggedErrors().filter((line) => line.event === 'health_db_failed');
     expect(failed).toHaveLength(1);
-    expect(failed[0]).toMatchObject({ level: 'error', pgCode: 'ECONNREFUSED' });
+    expect(failed[0]).toMatchObject({ level: 'error', driverCode: 'ECONNREFUSED' });
     const everything = [body, ...errorLog.mock.calls.flat(), ...infoLog.mock.calls.flat()].join(
       ' ',
     );

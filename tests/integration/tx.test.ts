@@ -120,7 +120,7 @@ describe('withTx inside the rollback harness (savepoints)', () => {
       }).catch((caught: unknown) => caught);
 
       expect(error).not.toBeInstanceOf(AppError);
-      expect(errorFacts(error)).toMatchObject({ pgCode: '23505', constraint: ORDERS_CODE_KEY });
+      expect(errorFacts(error)).toMatchObject({ driverCode: '23505', constraint: ORDERS_CODE_KEY });
     });
   });
 

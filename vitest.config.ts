@@ -1,12 +1,21 @@
 import { defineConfig } from 'vitest/config';
 
-// `npm test` runs src (no database); `npm run test:int` runs tests/integration (a local Postgres).
-// Integration tests share one database, so test files run one at a time. That applies to unit
-// files too (about 4 s slower) so that a plain `npx vitest` can never run two integration files at
-// once. Integration files apply the migrations themselves on first connect; there is no
-// globalSetup, because it would run (and need a database) for unit runs as well.
+// Two projects. Unit tests (src, no database) run in parallel. Integration tests (a local
+// Postgres) share one database, so their files run one at a time. A plain `npx vitest` runs both
+// and still keeps the integration files apart. Integration files apply the migrations themselves
+// on first connect; there is no globalSetup, because it would run (and need a database) for unit
+// runs as well.
 export default defineConfig({
   test: {
-    fileParallelism: false,
+    projects: [
+      { test: { name: 'unit', include: ['src/**/*.test.ts'] } },
+      {
+        test: {
+          name: 'integration',
+          include: ['tests/integration/**/*.test.ts'],
+          fileParallelism: false,
+        },
+      },
+    ],
   },
 });

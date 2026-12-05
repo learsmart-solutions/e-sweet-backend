@@ -55,8 +55,13 @@ export const healthRoutes = () => {
       return c.json({ status: 'ok' as const }, 200);
     } catch (error) {
       // Only the error's class name and code: its message can hold the host or user name.
-      const { errorName, pgCode } = errorFacts(error);
-      logger.error({ event: 'health_db_failed', requestId: c.var.requestId, errorName, pgCode });
+      const { errorName, driverCode } = errorFacts(error);
+      logger.error({
+        event: 'health_db_failed',
+        requestId: c.var.requestId,
+        errorName,
+        driverCode,
+      });
       return c.json({ status: 'not ok' as const }, 503);
     }
   });

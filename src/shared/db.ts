@@ -8,7 +8,11 @@ const CONNECT_TIMEOUT_MS = 5_000;
 const QUERY_TIMEOUT_MS = 10_000;
 
 export type RequestDb = {
-  /** Connects on first use; later calls in the same request share the same client. */
+  /**
+   * Connects on first use; later calls in the same request share the same client. Because it is
+   * one connection, await database calls one at a time within a request: never Promise.all over
+   * withTx or queries (see withTx).
+   */
   get: () => Promise<Db>;
   /** Ends the client if one was opened; undefined when the request never used the database. */
   close: () => Promise<void> | undefined;

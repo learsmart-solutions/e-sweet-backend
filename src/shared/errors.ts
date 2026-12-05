@@ -30,6 +30,7 @@ export const ERROR_STATUS = {
   CODE_LOCKED: 400,
   PHONE_TAKEN: 409,
   INVALID_PHONE: 422,
+  REFERRAL_CODE_INVALID: 422,
   REFERRAL_CODE_LOCKED: 409,
   PROFILE_INCOMPLETE: 403,
 } as const;
@@ -63,9 +64,13 @@ const DEFAULT_MESSAGE: Record<ErrorCode, string> = {
   CODE_LOCKED: 'Too many wrong tries. Ask for a new code.',
   PHONE_TAKEN: 'This phone number is already in use.',
   INVALID_PHONE: 'Enter a valid Nigerian phone number.',
+  REFERRAL_CODE_INVALID: 'That referral code is not valid.',
   REFERRAL_CODE_LOCKED: 'A referral code is already set.',
   PROFILE_INCOMPLETE: 'Complete your profile to continue.',
 };
+
+/** The fixed, safe message for a code (what AppError uses when none is given). */
+export const defaultMessage = (code: ErrorCode): string => DEFAULT_MESSAGE[code];
 
 export class AppError extends Error {
   override readonly name = 'AppError';
@@ -90,22 +95,26 @@ export const errorBody = (error: AppError, requestId: string): ErrorBody => ({
 });
 
 /**
- * Facts about an error that are safe to log: its class name, a SQLSTATE or driver code, and a
- * constraint name. Looks through `cause` (Drizzle wraps pg errors). Never the message, detail or
+ * Facts about an error that are safe to log: its class name, a `driverCode` (a Postgres SQLSTATE
+ * such as 23505, or a driver/network code such as ECONNREFUSED), and a constraint name. Looks through `cause` (Drizzle wraps pg errors). Never the message, detail or
  * stack: Postgres puts values there, such as `Key (phone)=(+234…)`.
  */
 export const errorFacts = (
   error: unknown,
-): { errorName?: string; pgCode?: string; constraint?: string } => {
-  const facts: { errorName?: string; pgCode?: string; constraint?: string } = {};
+): { errorName?: string; driverCode?: string; constraint?: string } => {
+  const facts: { errorName?: string; driverCode?: string; constraint?: string } = {};
   if (error instanceof Error) facts.errorName = error.name;
   else facts.errorName = error === null ? 'null' : typeof error;
 
   let current: unknown = error;
   for (let depth = 0; depth < 4 && typeof current === 'object' && current !== null; depth++) {
     const record = current as { code?: unknown; constraint?: unknown; cause?: unknown };
-    if (facts.pgCode === undefined && typeof record.code === 'string' && CODE.test(record.code)) {
-      facts.pgCode = record.code;
+    if (
+      facts.driverCode === undefined &&
+      typeof record.code === 'string' &&
+      CODE.test(record.code)
+    ) {
+      facts.driverCode = record.code;
     }
     if (
       facts.constraint === undefined &&
