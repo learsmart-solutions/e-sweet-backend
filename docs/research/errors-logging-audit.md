@@ -1,6 +1,6 @@
 # Research: error format, request IDs, logging and audit
 
-Status: approved by Ola, 4 Dec 2026.
+Status: for Heritage's review, 5 Dec 2026.
 
 **Problem.** The website and staff app must tell errors apart by a stable code, never by parsing English. One request must be traceable through the logs without personal data in them. Every admin change needs a record of who changed what, which commits or rolls back with the change itself.
 
@@ -17,15 +17,17 @@ Status: approved by Ola, 4 Dec 2026.
 | Trade-off | Not a standard, so generic tools can't read it. | Standard, but we would host `type` URIs, and the handoff and frontend already use A. | Two half-conventions; nobody's tooling fits. Rejected. |
 
 **Choice: A, the handoff's shape.** `Content-Type: application/json`, status always set.
-- `code` is stable UPPER_SNAKE. `message` is safe to show. `field` is always present, `null` when no single field is to blame. `requestId` is on every error.
+- `code` is stable UPPER_SNAKE. `message` is safe to show. `field` is always present (`string | null`), `null` when no single field is to blame. `requestId` is on every error.
 - No `fields` array: one field per error, and the frontend checks the whole form before sending.
-- Codes: sign-in (`EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `USE_GOOGLE` 409, `EMAIL_NOT_VERIFIED`, `INVALID_ID_TOKEN`, `CODE_INVALID`, `CODE_EXPIRED`, `CODE_LOCKED`, `PHONE_TAKEN`, `INVALID_PHONE`, `REFERRAL_CODE_LOCKED`, `PROFILE_INCOMPLETE`; statuses as in the customer auth contract), general (`VALIDATION_ERROR` 422, `UNAUTHENTICATED` 401, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500), plus `FORBIDDEN` 403, `NOT_FOUND` 404 (also for another user's resource), `CONFLICT` 409, `INVALID_STATE_TRANSITION` 409, `IDEMPOTENCY_KEY_REUSED` 422, `PAYLOAD_TOO_LARGE` 413, `UNSUPPORTED_MEDIA_TYPE` 415, `DEPENDENCY_UNAVAILABLE` 503. Status comes from the code table, never from the caller. `REFERRAL_CODE_INVALID` stays out of the code table until its status is agreed; neither the contract nor this note gives one.
+- Codes: sign-in (`EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `USE_GOOGLE` 409, `EMAIL_NOT_VERIFIED`, `INVALID_ID_TOKEN`, `CODE_INVALID`, `CODE_EXPIRED`, `CODE_LOCKED`, `PHONE_TAKEN`, `INVALID_PHONE`, `REFERRAL_CODE_LOCKED`, `PROFILE_INCOMPLETE`; statuses below), general (`VALIDATION_ERROR` 422, `UNAUTHENTICATED` 401, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500), plus `FORBIDDEN` 403, `NOT_FOUND` 404 (also for another user's resource), `CONFLICT` 409, `INVALID_STATE_TRANSITION` 409, `IDEMPOTENCY_KEY_REUSED` 422, `PAYLOAD_TOO_LARGE` 413, `UNSUPPORTED_MEDIA_TYPE` 415, `DEPENDENCY_UNAVAILABLE` 503. Status comes from the code table, never from the caller. `REFERRAL_CODE_INVALID` is 422.
 - Where they come from. A failed Zod check gives `VALIDATION_ERROR` (422): `field` is the first failing path (e.g. `contact.phone`) and `message` is the schema's own message. Malformed JSON also gives `VALIDATION_ERROR`, with `field: null`. A body that isn't JSON gives `UNSUPPORTED_MEDIA_TYPE` (415). Hono's own error messages are never passed on. Unknown routes give `NOT_FOUND`. A missing or invalid configuration key gives `INTERNAL_ERROR`, and only the key's name is logged.
 - Code layout: `AppError` and the code table are in `src/shared/errors.ts`; the Hono handler (`onError`, `notFound`) is in `src/http/errorHandler.ts`.
 - One exception: the `/api/health/db` probe answers 503 with `{ "status": "not ok" }`, not the error envelope. It is for monitoring, not for the apps.
 - Request ID: always our own `crypto.randomUUID()`; the client's header is ignored. Sent as `X-Request-Id`, copied onto error responses.
 
 **Logging.** *Legal obligations (NDPA):* collect and keep only what the purpose needs (s.24(1)(c), (d)); secure it (s.24(2), s.39); be able to erase on request (s.34); report breaches in 72 h (s.40), and personal data in logs widens what a breach covers. *Our extra safeguards (not required by law):* an allow-list logger (`requestId`, `event`, `method`, route pattern, `status`, `durationMs`, `userId`, `role`, entity ids, `errorCode`, `pgCode`, `constraint`, `job`, `count`, plus `errorName` and `configKey`). `errorName` and `configKey` only take values from fixed lists. `errorName` is a known class name, and anything else is logged as `OtherError`, because a custom class can be named anything. `configKey` is one of the Worker's config key names. Then a backstop that drops any value matching an email or Nigerian phone pattern; no headers, bodies, query strings or raw URLs; never Postgres `message`/`detail` or `err.cause`; CR/LF stripped, values capped; the logger never throws.
+
+**Cloudflare's own request logs.** With observability on, Cloudflare writes one invocation log per request ("<method> <URL>") outside our logger. Its docs don't say whether the query string or headers are included, so check one on staging. Either way, the rule is: **no personal data in URLs or query strings** (use the request body or a header we don't log). If the query string turns out to be recorded, set `observability.logs.invocation_logs` to `false` in `wrangler.jsonc`. **Not checked yet:** needs a staging deploy.
 
 **Audit row.** `audit_log(id, at, actor_id, actor_role, action, entity_type, entity_id, before jsonb, after jsonb, request_id)`. Written by `audit.record(tx, entry)` in the caller's transaction, so it commits or rolls back with the change. Insert only. Personal fields (names, emails, phones) are stored as `"[changed]"` markers, never values, so erasure (s.34) never has to touch audit rows.
 
@@ -49,4 +51,14 @@ Status: approved by Ola, 4 Dec 2026.
 - The audit part isn't built yet.
 
 
-**For Heritage:** the handoff gives `USE_GOOGLE` as 401; this uses 409, because the password isn't wrong, the account just signs in another way.
+**Sign-in statuses** (so the code table can be checked without the handoff or the auth contract):
+
+| Status | Codes |
+| --- | --- |
+| 400 | `CODE_INVALID`, `CODE_EXPIRED`, `CODE_LOCKED` |
+| 401 | `INVALID_CREDENTIALS`, `INVALID_ID_TOKEN` |
+| 403 | `EMAIL_NOT_VERIFIED`, `PROFILE_INCOMPLETE` |
+| 409 | `EMAIL_TAKEN`, `USE_GOOGLE`, `PHONE_TAKEN`, `REFERRAL_CODE_LOCKED` |
+| 422 | `INVALID_PHONE`, `REFERRAL_CODE_INVALID` (with `field: "referralCode"`: a bad value in a form field) |
+
+**`USE_GOOGLE` is 409.** The handoff gave 401, but the password isn't wrong; the account just signs in another way, which conflicts with the account's state. The frontend keys on `code`, never on the status.

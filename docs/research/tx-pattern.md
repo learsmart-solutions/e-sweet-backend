@@ -1,6 +1,6 @@
 # Research: the transaction (`tx`) pattern
 
-Status: approved by Ola, 4 Dec 2026.
+Status: for Heritage's review, 5 Dec 2026.
 
 **This is the only transaction pattern; later modules reuse it, not a second one.**
 
@@ -25,7 +25,16 @@ Status: approved by Ola, 4 Dec 2026.
 4. Inside, it calls its own **repo** `(tx, …)` and **other modules through their `index.ts`** with the same `tx`: `promotions.claimCoupon(tx, …)`. Cross-module write functions are typed `(tx: Tx, …)` and never call `withTx`. Repos take `Executor = Db | Tx`.
 5. On return, **commit**, then the route sends JSON. Outside calls run after commit, through the outbox, never inside a transaction.
 
-**On Workers and Hyperdrive.** Keep transactions short: database awaits only, because the pinned connection blocks the pool (about 20 connections on Free). There is no server-side `statement_timeout` yet; the client's 10 s query timeout is the only limit. Read Committed. Concurrent requests use separate clients and transactions; a conditional update (`WHERE status = $from`), a unique constraint or `SELECT … FOR UPDATE` decides the winner, and the loser gets a domain error. No `SET` outside a transaction, and only `pg_advisory_xact_lock`. Hyperdrive caching is already off.
+**On Workers and Hyperdrive.** Keep transactions short: database awaits only, because the pinned connection blocks the pool (about 20 connections on Free). Read Committed. Concurrent requests use separate clients and transactions; a conditional update (`WHERE status = $from`), a unique constraint or `SELECT … FOR UPDATE` decides the winner, and the loser gets a domain error. No `SET` outside a transaction, and only `pg_advisory_xact_lock`. Hyperdrive caching is already off.
+
+**One database call at a time per request.** Each request has one `pg` Client, and Drizzle runs a transaction on that same connection when it is given a Client rather than a Pool. So within a request, `await` database calls one after another. Concurrent calls break the transaction:
+- `Promise.all([withTx(db, …), db.select(…)])` runs the select inside the open transaction.
+- Two concurrent `withTx(db, …)` calls share one `BEGIN`: the first `COMMIT` commits both, and a rollback in one undoes the other.
+- Two concurrent savepoints in one transaction are both named `sp1`.
+
+Nothing built so far does this. The same sentence goes in the comments on `getDb` and `withTx`.
+
+**Timeouts.** Set `statement_timeout` and `idle_in_transaction_session_timeout` on the Neon role that Hyperdrive connects as (`ALTER ROLE … SET …`), not per query. Hyperdrive resets a connection to the role's defaults when it returns it to the pool, so role-level settings survive pooling. The idle-in-transaction timeout also covers a Worker killed mid-transaction: if Hyperdrive ever keeps a half-open transaction, Postgres ends it. **Not set yet:** done in the Neon console, values to be agreed.
 
 **Failure cases.**
 - A throw rolls back everything, other modules' writes included.
@@ -57,5 +66,5 @@ Status: approved by Ola, 4 Dec 2026.
 - Migrations run in the harness, not in `globalSetup`. `fileParallelism: false` applies to unit files too.
 - The test database must be on localhost and have a name ending in `_test`. Its URL is read from the shell only.
 - Test-only tables live in an `it_harness` schema.
-- No `statement_timeout` yet.
+- No server-side timeouts yet (see "Timeouts" above); the client's 10 s query timeout is the only limit for now.
 - Test 2 also proves the writes reached Postgres before the rollback: the rows are visible inside the transaction, a write transaction ID is assigned, and `pg_xact_status` reports `aborted` afterwards.
