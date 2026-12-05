@@ -28,7 +28,7 @@
       "vars": { "APP_ENV": "preview" },
     },
     "staging": {
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_STAGING>" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0ec8d028377749bbbb49ddd184a6ad75" }],
       "secrets": { "required": [] },
       "vars": { "APP_ENV": "staging" },
     },
