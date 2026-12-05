@@ -31,7 +31,9 @@ if (!process.argv.includes('generate')) {
     throw new Error('Fill in PRODUCTION_ENDPOINT_ID in drizzle.config.ts (see the comment there).');
   }
   const { host, pathname } = new URL(url);
-  const isProduction = host.startsWith(PRODUCTION_ENDPOINT_ID) || branch === 'production';
+  // Host names and branch labels are case-insensitive in practice, so compare in lower case.
+  const isProduction =
+    host.toLowerCase().startsWith(PRODUCTION_ENDPOINT_ID) || branch.toLowerCase() === 'production';
   if (isProduction && process.env.CONFIRM_PRODUCTION_DB !== 'production') {
     throw new Error(
       `Refusing: ${host} is the production database (or DATABASE_BRANCH says production). ` +
