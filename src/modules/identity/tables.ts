@@ -105,6 +105,44 @@ export const staffVerifications = pgTable(
 
 // ---- Ours ------------------------------------------------------------------------------------
 
+/** Roles an admin may grant by invite. Admins come only from the admin:create script. */
+export const INVITABLE_ROLES = ['kitchen', 'counter', 'dispatcher'] as const;
+export type InvitableRole = (typeof INVITABLE_ROLES)[number];
+
+const invitableCheck = sql.raw(INVITABLE_ROLES.map((role) => `'${role}'`).join(', '));
+
+/**
+ * An admin's invite to join as staff. Only the SHA-256 of the token is stored; the token is shown
+ * once, to the admin who made it. Usable while not accepted, not revoked and not expired. A new
+ * invite to the same email revokes the open one, so each email has at most one open invite.
+ */
+export const staffInvites = pgTable(
+  'staff_invites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: text('email').notNull(),
+    role: text('role').$type<InvitableRole>().notNull(),
+    tokenHash: text('token_hash').notNull().unique('staff_invites_token_hash_key'),
+    invitedBy: uuid('invited_by')
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    acceptedUserId: uuid('accepted_user_id').references(() => staffUsers.id, {
+      onDelete: 'set null',
+    }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('staff_invites_role_check', sql`${table.role} in (${invitableCheck})`),
+    check('staff_invites_email_lower_check', sql`${table.email} = lower(${table.email})`),
+    uniqueIndex('staff_invites_open_email_key')
+      .on(table.email)
+      .where(sql`${table.acceptedAt} is null and ${table.revokedAt} is null`),
+  ],
+);
+
 /**
  * Fixed-window counters for failed sign-ins (and, later, customer codes). key is an HMAC-SHA-256
  * keyed with the auth secret, never the raw email or IP. Old windows are overwritten on the next

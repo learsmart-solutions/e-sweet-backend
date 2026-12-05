@@ -1,6 +1,12 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../shared/tx';
-import { staffAccounts, staffUsers, type StaffRole } from './tables';
+import {
+  staffAccounts,
+  staffInvites,
+  staffUsers,
+  type InvitableRole,
+  type StaffRole,
+} from './tables';
 
 // ---- Sign-in counters (fixed 15-minute windows, timed by the database clock) -----------------
 
@@ -87,4 +93,94 @@ export const insertStaffWithPassword = async (
     password: input.passwordHash,
   });
   return user!;
+};
+
+export const staffEmailExists = async (exec: Executor, email: string): Promise<boolean> => {
+  const rows = await exec
+    .select({ id: staffUsers.id })
+    .from(staffUsers)
+    .where(eq(staffUsers.email, email))
+    .limit(1);
+  return rows.length > 0;
+};
+
+// ---- Invites ---------------------------------------------------------------------------------
+
+export const INVITE_HOURS = 48;
+
+export type OpenInvite = { id: string; email: string; role: InvitableRole; expiresAt: Date };
+
+const inviteColumns = {
+  id: staffInvites.id,
+  email: staffInvites.email,
+  role: staffInvites.role,
+  expiresAt: staffInvites.expiresAt,
+};
+
+/** Revokes the email's open invite, if any, and returns its id. */
+export const revokeOpenInvite = async (tx: Tx, email: string): Promise<string | undefined> => {
+  const rows = await tx
+    .update(staffInvites)
+    .set({ revokedAt: sql`now()` })
+    .where(
+      and(
+        eq(staffInvites.email, email),
+        isNull(staffInvites.acceptedAt),
+        isNull(staffInvites.revokedAt),
+      ),
+    )
+    .returning({ id: staffInvites.id });
+  return rows[0]?.id;
+};
+
+/** A new invite expiring INVITE_HOURS from now on the database clock. */
+export const insertInvite = async (
+  tx: Tx,
+  input: { email: string; role: InvitableRole; tokenHash: string; invitedBy: string },
+): Promise<OpenInvite> => {
+  const [invite] = await tx
+    .insert(staffInvites)
+    .values({
+      ...input,
+      expiresAt: sql`now() + ${sql.raw(`interval '${INVITE_HOURS} hours'`)}`,
+    })
+    .returning(inviteColumns);
+  return invite!;
+};
+
+const usable = (tokenHash: string) =>
+  and(
+    eq(staffInvites.tokenHash, tokenHash),
+    isNull(staffInvites.acceptedAt),
+    isNull(staffInvites.revokedAt),
+    gt(staffInvites.expiresAt, sql`now()`),
+  );
+
+/** The invite behind a token hash if it can still be accepted (a read; nothing is claimed). */
+export const findUsableInvite = async (
+  exec: Executor,
+  tokenHash: string,
+): Promise<OpenInvite | undefined> => {
+  const rows = await exec.select(inviteColumns).from(staffInvites).where(usable(tokenHash));
+  return rows[0];
+};
+
+/**
+ * Marks the invite accepted if it is still usable, in one conditional update: of two concurrent
+ * accepts, the second waits on the row lock, re-checks accepted_at and gets nothing.
+ */
+export const claimInvite = async (tx: Tx, tokenHash: string): Promise<OpenInvite | undefined> => {
+  const rows = await tx
+    .update(staffInvites)
+    .set({ acceptedAt: sql`now()` })
+    .where(usable(tokenHash))
+    .returning(inviteColumns);
+  return rows[0];
+};
+
+export const setInviteUser = async (tx: Tx, inviteId: string, userId: string): Promise<void> => {
+  await tx
+    .update(staffInvites)
+    .set({ acceptedUserId: userId })
+    .where(eq(staffInvites.id, inviteId));
 };

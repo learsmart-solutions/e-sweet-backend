@@ -38,3 +38,35 @@ export const StaffSchema = z
   .openapi('Staff');
 
 export const StaffResponse = z.object({ staff: StaffSchema }).openapi('StaffResponse');
+
+export const InviteBody = z
+  .object({
+    email: emailSchema,
+    // Every role is accepted here so that "admin" is refused as FORBIDDEN, not as invalid.
+    role: z.enum(STAFF_ROLES, 'Choose a staff role.'),
+  })
+  .openapi('StaffInviteCreate');
+
+export const InviteResponse = z
+  .object({
+    invite: z.object({
+      id: z.uuid(),
+      email: z.string(),
+      role: z.enum(STAFF_ROLES),
+      expiresAt: z.iso.datetime(),
+    }),
+    token: z.string().openapi({
+      description:
+        'Shown once and never stored. The admin passes on the link /staff/accept-invite#token=<token>; ' +
+        'in the fragment, it never reaches a server log.',
+    }),
+  })
+  .openapi('StaffInvite');
+
+export const AcceptInviteBody = z
+  .object({
+    token: z.string().min(1).max(128),
+    name: z.string().trim().min(1, 'Enter your name.').max(100),
+    password: passwordSchema,
+  })
+  .openapi('StaffInviteAccept');
