@@ -9,18 +9,24 @@ import { createStaffAuth } from './auth';
 import { hashPassword } from './password';
 import {
   SIGN_IN_LIMITS,
+  claimInvite,
   countSignInAttempt,
   deleteExpiredSignInWindows,
   deleteSession,
+  findUsableInvite,
   forgiveSignIn,
+  insertInvite,
   insertStaffWithPassword,
+  revokeOpenInvite,
   sessionActivity,
+  setInviteUser,
+  staffEmailExists,
   touchSession,
 } from './repo';
 import { emailSchema, passwordSchema } from './schemas';
-import type { StaffRole } from './tables';
 import { rateLimitNetwork } from './network';
-import { deriveSecret, keyedHash } from './tokens';
+import { INVITABLE_ROLES, type InvitableRole, type StaffRole } from './tables';
+import { deriveSecret, hashToken, keyedHash, newInviteToken } from './tokens';
 
 export type Staff = { id: string; name: string; email: string; role: StaffRole };
 
@@ -141,6 +147,113 @@ export const createAdmin = async (db: Db, input: NewAdmin): Promise<{ id: string
         after: { email, name, role: 'admin' },
       });
       return user;
+    },
+    { constraints: { staff_users_email_key: { code: 'EMAIL_TAKEN', field: 'email' } } },
+  );
+};
+
+// ---- Invites ---------------------------------------------------------------------------------
+
+export type Invite = { id: string; email: string; role: InvitableRole; expiresAt: string };
+
+const isInvitable = (role: string): role is InvitableRole =>
+  (INVITABLE_ROLES as readonly string[]).includes(role);
+
+/**
+ * An admin invites an email with a role. Admins may grant kitchen, counter or dispatcher only
+ * (FORBIDDEN on role otherwise). EMAIL_TAKEN if the email is already staff. An open invite to the
+ * same email is revoked. The token is returned once; only its SHA-256 is stored. email must
+ * already be normalised (emailSchema).
+ */
+export const createInvite = async (
+  db: Db,
+  actor: Staff,
+  input: { email: string; role: StaffRole; requestId?: string },
+): Promise<{ invite: Invite; token: string }> => {
+  if (actor.role !== 'admin') throw new AppError('FORBIDDEN');
+  const { role } = input;
+  if (!isInvitable(role)) throw new AppError('FORBIDDEN', { field: 'role' });
+
+  const { token, tokenHash } = await newInviteToken();
+  const by = { type: 'staff', id: actor.id, role: actor.role } as const;
+
+  const invite = await withTx(
+    db,
+    async (tx) => {
+      if (await staffEmailExists(tx, input.email)) {
+        throw new AppError('EMAIL_TAKEN', { field: 'email' });
+      }
+      const revokedId = await revokeOpenInvite(tx, input.email);
+      if (revokedId) {
+        await record(tx, {
+          actor: by,
+          action: 'staff_invite.revoked',
+          entity: { type: 'staff_invite', id: revokedId },
+          before: { status: 'open' },
+          after: { status: 'revoked' },
+          requestId: input.requestId,
+        });
+      }
+      const row = await insertInvite(tx, {
+        email: input.email,
+        role,
+        tokenHash,
+        invitedBy: actor.id,
+      });
+      const created: Invite = { ...row, expiresAt: row.expiresAt.toISOString() };
+      await record(tx, {
+        actor: by,
+        action: 'staff_invite.created',
+        entity: { type: 'staff_invite', id: created.id },
+        after: { email: created.email, role: created.role, expiresAt: created.expiresAt },
+        requestId: input.requestId,
+      });
+      return created;
+    },
+    // Two admins inviting the same email at the same moment: the second one is told to retry.
+    { constraints: { staff_invites_open_email_key: { code: 'CONFLICT', field: 'email' } } },
+  );
+  return { invite, token };
+};
+
+/**
+ * Accepting an invite creates the staff member with the invited role and the chosen password. Any
+ * token that is unknown, used, revoked or expired is INVITE_INVALID (no hint which). The token is
+ * checked before the password is hashed, so a bad token costs no hash CPU; the claim itself is a
+ * conditional update inside the transaction, so a token works exactly once. If the email became
+ * staff meanwhile it is EMAIL_TAKEN and the invite stays usable (the claim rolls back). Accepting
+ * doesn't sign in. name and password must already be validated (AcceptInviteBody).
+ */
+export const acceptInvite = async (
+  db: Db,
+  input: { token: string; name: string; password: string; requestId?: string },
+): Promise<Staff> => {
+  const tokenHash = await hashToken(input.token);
+  if (!(await findUsableInvite(db, tokenHash))) throw new AppError('INVITE_INVALID');
+
+  const passwordHash = await hashPassword(input.password);
+  return withTx(
+    db,
+    async (tx) => {
+      const invite = await claimInvite(tx, tokenHash);
+      if (!invite) throw new AppError('INVITE_INVALID');
+
+      const { email, role } = invite;
+      const user = await insertStaffWithPassword(tx, {
+        email,
+        name: input.name,
+        role,
+        passwordHash,
+      });
+      await setInviteUser(tx, invite.id, user.id);
+      await record(tx, {
+        actor: { type: 'staff', id: user.id, role },
+        action: 'staff_user.created',
+        entity: { type: 'staff_user', id: user.id },
+        after: { email, name: input.name, role, inviteId: invite.id },
+        requestId: input.requestId,
+      });
+      return { id: user.id, name: input.name, email, role };
     },
     { constraints: { staff_users_email_key: { code: 'EMAIL_TAKEN', field: 'email' } } },
   );

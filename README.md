@@ -91,7 +91,7 @@ Staging runs merged code only: deploy from an up-to-date `main`, never from a fe
 **Once, before the first deploy** (steps 2 and 3 are done for staging; kept for the other environments)
 
 1. `npx wrangler login`, then `npx wrangler whoami`: it must show the e'sweet Cloudflare account.
-2. The production Neon endpoint ID lives in `drizzle.config.ts` (`PRODUCTION_ENDPOINT_ID`). Change it only if the production database is ever replaced.
+2. The production Neon endpoint ID lives in `scripts/db-target.ts` (`PRODUCTION_ENDPOINT_ID`), shared by drizzle-kit and `admin:create`. Change it only if the production database is ever replaced.
 3. Create the staging Hyperdrive config from the Neon `staging` branch's **direct** (non-pooled) connection string:
 
    ```sh
@@ -141,13 +141,27 @@ Secrets: none yet (`secrets.required` is empty). When a task adds a name, set it
 | `npm run format` | Format all files with Prettier |
 | `npm run typecheck` | TypeScript, no emit |
 | `npm run types` | Regenerate `worker-configuration.d.ts` (Worker bindings) after changing `wrangler.jsonc` |
-| `npm test` | Unit tests (Vitest), `src/` only; no database needed |
+| `npm test` | Unit tests (Vitest), `src/` and `scripts/`; no database needed |
 | `npm run test:int` | Integration tests against a local Postgres (see below) |
 | `npm run openapi` | Regenerate `openapi.json` after changing a route; commit it with the change |
 | `npm run db:generate` | Generate a migration from the schema |
 | `npm run db:check` | Print the target database and check migrations, without connecting |
 | `npm run db:migrate` | Apply migrations |
 | `npm run deploy:staging` | Deploy to staging (`wrangler deploy --env staging`) |
+| `npm run admin:create` | Create a staff admin in the target database (see below) |
+
+### Create a staff admin
+
+Admins are made only by this script; there is no endpoint for it. Other staff join by an admin's invite (`POST /api/staff/invites`, then `POST /api/staff/invites/accept`). Run it in Git Bash in a real terminal: it asks for email, name and password (the password is not shown), and refuses to read from a pipe.
+
+```sh
+export DATABASE_BRANCH=staging
+read -rs DATABASE_URL && export DATABASE_URL   # the branch's direct string
+npm run admin:create   # prints the target first; Ctrl+C if it is not the one you meant
+unset DATABASE_URL DATABASE_BRANCH
+```
+
+It applies the same guard as drizzle-kit: both values from the shell or both from `.dev.vars`, and production only with `CONFIRM_PRODUCTION_DB=production` for that one command.
 
 ### Integration tests
 

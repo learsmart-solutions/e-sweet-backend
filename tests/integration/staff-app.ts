@@ -93,13 +93,35 @@ export const makeAdmin = async (db: Db): Promise<TestStaff> => {
   return { id, email, password: PASSWORD, role: 'admin' };
 };
 
+/** A staff member with a non-admin role, made through the real invite and accept routes. */
+export const makeStaff = async (
+  db: Db,
+  client: StaffClient,
+  role: Exclude<StaffRole, 'admin'>,
+): Promise<TestStaff> => {
+  const admin = await makeAdmin(db);
+  const cookie = sessionCookie(await client.signIn(admin.email, admin.password));
+  const email = nextEmail(role);
+
+  const invited = await client.call('POST', '/staff/invites', { cookie, body: { email, role } });
+  expect(invited.status).toBe(201);
+  const { token } = (await invited.json()) as { token: string };
+
+  const accepted = await client.call('POST', '/staff/invites/accept', {
+    body: { token, name: `Test ${role}`, password: PASSWORD },
+  });
+  expect(accepted.status).toBe(201);
+  const { staff } = (await accepted.json()) as { staff: { id: string } };
+  return { id: staff.id, email, password: PASSWORD, role };
+};
+
 export const signedIn = async (client: StaffClient, staff: TestStaff): Promise<string> => {
   const res = await client.signIn(staff.email, staff.password);
   expect(res.status).toBe(200);
   return sessionCookie(res);
 };
 
-/** Empties every staff table (sessions and accounts go with staff_users) and the counters. */
+/** Empties every staff table (sessions, accounts and invites go with staff_users) and the counters. */
 export const resetStaffTables = async (client: Client): Promise<void> => {
-  await client.query('truncate staff_users, auth_rate_limits cascade');
+  await client.query('truncate staff_users, staff_invites, auth_rate_limits cascade');
 };

@@ -18,7 +18,8 @@
     "db:check": "drizzle-kit check",
     "db:migrate": "drizzle-kit migrate",
     "deploy:staging": "wrangler deploy --env staging",
-    "openapi": "node scripts/openapi.mjs"
+    "openapi": "node scripts/openapi.mjs",
+    "admin:create": "node scripts/admin-create.mjs"
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
