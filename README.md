@@ -69,7 +69,7 @@ You need Node 22+ (see `.nvmrc`), npm, git and access to the e'sweet Neon projec
 | --- | --- | --- | --- | --- |
 | Your machine (`npm run dev`) | none (top level) | `dev-<your-name>`, from `preview` | `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` in `.dev.vars` | your working branch |
 | Preview links | `preview` | `preview` | Hyperdrive config `<HYPERDRIVE_ID_PREVIEW>` | merged code only |
-| Staging | `staging` | `staging` | Hyperdrive config `<HYPERDRIVE_ID_STAGING>` | merged code only |
+| Staging | `staging` | `staging` | Hyperdrive config `e-sweet-staging` (`0ec8d028377749bbbb49ddd184a6ad75`) | merged code only |
 | Production | `production` | `production` | Hyperdrive config `<HYPERDRIVE_ID_PRODUCTION>` | merged code only |
 
 Safeguards against using production data by accident:

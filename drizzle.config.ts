@@ -4,7 +4,7 @@ import { defineConfig } from 'drizzle-kit';
 // The production Neon endpoint ID, e.g. "ep-cool-river-123456" (Neon console → production branch →
 // Connect; the host starts with it). Not a secret. Any database whose host starts with it is
 // treated as production, whatever DATABASE_BRANCH says.
-const PRODUCTION_ENDPOINT_ID = '<NEON_PRODUCTION_ENDPOINT_ID>';
+const PRODUCTION_ENDPOINT_ID = 'ep-cold-brook-bjvorahe';
 
 // Note where each value comes from before .dev.vars is loaded (the shell wins over the file).
 const urlFromShell = process.env.DATABASE_URL !== undefined;
