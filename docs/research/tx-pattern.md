@@ -34,7 +34,7 @@ Status: for Heritage's review, 5 Dec 2026.
 
 Nothing built so far does this. The same sentence goes in the comments on `getDb` and `withTx`.
 
-**Timeouts.** Set `statement_timeout` and `idle_in_transaction_session_timeout` on the Neon role that Hyperdrive connects as (`ALTER ROLE … SET …`), not per query. Hyperdrive resets a connection to the role's defaults when it returns it to the pool, so role-level settings survive pooling. The idle-in-transaction timeout also covers a Worker killed mid-transaction: if Hyperdrive ever keeps a half-open transaction, Postgres ends it. **Not set yet:** done in the Neon console, values to be agreed.
+**Timeouts.** Set `statement_timeout` and `idle_in_transaction_session_timeout` on the Neon role that Hyperdrive connects as (`ALTER ROLE … SET …`), not per query. Hyperdrive resets a connection to the role's defaults when it returns it to the pool, so role-level settings survive pooling. The idle-in-transaction timeout also covers a Worker killed mid-transaction: if Hyperdrive ever keeps a half-open transaction, Postgres ends it. Both are **20 s**: the client already gives up at 10 s, so a runaway query is stopped on the server shortly after, and a transaction abandoned by a killed Worker is ended after 20 s idle. These are starting values; tighten them once real query times are known. Migrations (`drizzle-kit migrate`) connect as the same role, so a migration that runs longer than 20 s needs `SET statement_timeout = 0;` at the top, or a separate role for the Worker. Settings are per branch: **set on staging, 5 Dec 2026; production must be set before its first migration and deploy.**
 
 **Failure cases.**
 - A throw rolls back everything, other modules' writes included.
@@ -66,5 +66,5 @@ Nothing built so far does this. The same sentence goes in the comments on `getDb
 - Migrations run in the harness, not in `globalSetup`. `fileParallelism: false` applies to unit files too.
 - The test database must be on localhost and have a name ending in `_test`. Its URL is read from the shell only.
 - Test-only tables live in an `it_harness` schema.
-- No server-side timeouts yet (see "Timeouts" above); the client's 10 s query timeout is the only limit for now.
+- Server-side timeouts (see "Timeouts" above): set on staging, not yet on production.
 - Test 2 also proves the writes reached Postgres before the rollback: the rows are visible inside the transaction, a write transaction ID is assigned, and `pg_xact_status` reports `aborted` afterwards.
