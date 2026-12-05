@@ -1,0 +1,122 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+/** Staff roles at launch. Riders come later, with the rider app. */
+export const STAFF_ROLES = ['admin', 'kitchen', 'counter', 'dispatcher'] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+const roleCheck = sql.raw(STAFF_ROLES.map((role) => `'${role}'`).join(', '));
+
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+};
+
+// ---- Better Auth's tables for staff ----------------------------------------------------------
+// Column keys are the field names Better Auth uses; it reads and writes these tables itself.
+// Customers get their own set in S6, so a staff session can never be a customer session.
+
+export const staffUsers = pgTable(
+  'staff_users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    /** Always stored in lower case (the check below), which is how Better Auth looks it up. */
+    email: text('email').notNull().unique('staff_users_email_key'),
+    /** Staff emails come from an invite or the admin script, so they count as verified. */
+    emailVerified: boolean('email_verified').notNull().default(true),
+    image: text('image'),
+    role: text('role').$type<StaffRole>().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    check('staff_users_role_check', sql`${table.role} in (${roleCheck})`),
+    check('staff_users_email_lower_check', sql`${table.email} = lower(${table.email})`),
+  ],
+);
+
+export const staffSessions = pgTable(
+  'staff_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    token: text('token').notNull().unique('staff_sessions_token_key'),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+    /** Last request on this session, written at most every 5 minutes; drives the 1 h idle limit. */
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [index('staff_sessions_user_id_idx').on(table.userId)],
+);
+
+export const staffAccounts = pgTable(
+  'staff_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** For the password ("credential") account this is the user's own id. */
+    accountId: text('account_id').notNull(),
+    providerId: text('provider_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: 'cascade' }),
+    /** The password hash (Argon2id, PHC string). Never on staff_users. */
+    password: text('password'),
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    idToken: text('id_token'),
+    accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true }),
+    scope: text('scope'),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('staff_accounts_provider_account_key').on(table.providerId, table.accountId),
+    index('staff_accounts_user_id_idx').on(table.userId),
+  ],
+);
+
+/** Required by Better Auth's schema. Staff sign-in doesn't use it yet. */
+export const staffVerifications = pgTable(
+  'staff_verifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    identifier: text('identifier').notNull(),
+    value: text('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (table) => [index('staff_verifications_identifier_idx').on(table.identifier)],
+);
+
+// ---- Ours ------------------------------------------------------------------------------------
+
+/**
+ * Fixed-window counters for failed sign-ins (and, later, customer codes). key is an HMAC-SHA-256
+ * keyed with the auth secret, never the raw email or IP. Old windows are overwritten on the next
+ * failure.
+ */
+export const authRateLimits = pgTable(
+  'auth_rate_limits',
+  {
+    bucket: text('bucket').notNull(),
+    key: text('key').notNull(),
+    windowStartedAt: timestamp('window_started_at', { withTimezone: true }).notNull(),
+    count: integer('count').notNull(),
+  },
+  (table) => [primaryKey({ name: 'auth_rate_limits_pkey', columns: [table.bucket, table.key] })],
+);

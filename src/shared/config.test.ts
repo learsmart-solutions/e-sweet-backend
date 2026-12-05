@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, appEnvOf, databaseUrlOf, loadConfig } from './config';
+import { ConfigError, appEnvOf, authSecretOf, databaseUrlOf, loadConfig } from './config';
 
 const SECRET_URL = 'postgres://app_user:s3cret-pass@db.internal:5432/esweet';
+// A made-up value of the right length; not a real secret.
+const AUTH_SECRET = 'x'.repeat(31) + 'Z';
 
 const failure = (fn: () => unknown): ConfigError => {
   try {
@@ -14,10 +16,31 @@ const failure = (fn: () => unknown): ConfigError => {
 };
 
 describe('config', () => {
-  it('reads APP_ENV and the Hyperdrive connection string', () => {
-    const env = { APP_ENV: 'staging', HYPERDRIVE: { connectionString: SECRET_URL } };
+  it('reads APP_ENV, the Hyperdrive connection string and the auth secret', () => {
+    const env = {
+      APP_ENV: 'staging',
+      HYPERDRIVE: { connectionString: SECRET_URL },
+      BETTER_AUTH_SECRET: AUTH_SECRET,
+    };
 
-    expect(loadConfig(env)).toEqual({ appEnv: 'staging', databaseUrl: SECRET_URL });
+    expect(loadConfig(env)).toEqual({
+      appEnv: 'staging',
+      databaseUrl: SECRET_URL,
+      authSecret: AUTH_SECRET,
+    });
+  });
+
+  it.each([
+    ['missing', {}],
+    ['missing', { BETTER_AUTH_SECRET: '' }],
+    ['invalid', { BETTER_AUTH_SECRET: 'x'.repeat(31) }],
+    ['invalid', { BETTER_AUTH_SECRET: 32 }],
+  ])('names BETTER_AUTH_SECRET as %s, without its value', (problem, env) => {
+    const error = failure(() => authSecretOf(env));
+
+    expect(error.key).toBe('BETTER_AUTH_SECRET');
+    expect(error.problem).toBe(problem);
+    expect(error.message).not.toContain('xxxx');
   });
 
   it.each([
