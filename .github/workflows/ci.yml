@@ -79,7 +79,4 @@ jobs:
           cache: npm
 
       - run: npm ci
-      # test:int passes with no test files (--passWithNoTests) only while tests/integration is
-      # empty. Remove that flag in the PR that adds the first integration test, so a run that
-      # finds no tests fails CI from then on.
       - run: npm run test:int
