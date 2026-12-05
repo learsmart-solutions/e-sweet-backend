@@ -12,17 +12,20 @@
     "typecheck": "tsc --noEmit",
     "deps:check": "depcruise src --config .dependency-cruiser.json",
     "types": "wrangler types",
-    "test": "vitest run --dir src",
-    "test:int": "vitest run --dir tests/integration --passWithNoTests",
+    "test": "vitest run --project unit",
+    "test:int": "vitest run --project integration",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "db:migrate": "drizzle-kit migrate",
-    "deploy:staging": "wrangler deploy --env staging"
+    "deploy:staging": "wrangler deploy --env staging",
+    "openapi": "node scripts/openapi.mjs"
   },
   "dependencies": {
+    "@hono/zod-openapi": "^1.6.4",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -34,6 +37,7 @@
     "prettier": "^3.10.2",
     "typescript": "~6.0",
     "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
   }

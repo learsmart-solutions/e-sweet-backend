@@ -1,0 +1,196 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "e'sweet API",
+    "version": "0.1.0",
+    "description": "Errors use { error: { code, message, field, requestId } }."
+  },
+  "components": {
+    "schemas": {
+      "HealthOk": {
+        "type": "object",
+        "properties": { "status": { "type": "string", "enum": ["ok"] } },
+        "required": ["status"]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "UNAUTHENTICATED",
+                  "FORBIDDEN",
+                  "NOT_FOUND",
+                  "CONFLICT",
+                  "INVALID_STATE_TRANSITION",
+                  "IDEMPOTENCY_KEY_REUSED",
+                  "PAYLOAD_TOO_LARGE",
+                  "UNSUPPORTED_MEDIA_TYPE",
+                  "RATE_LIMITED",
+                  "INTERNAL_ERROR",
+                  "DEPENDENCY_UNAVAILABLE",
+                  "EMAIL_TAKEN",
+                  "INVALID_CREDENTIALS",
+                  "USE_GOOGLE",
+                  "EMAIL_NOT_VERIFIED",
+                  "INVALID_ID_TOKEN",
+                  "CODE_INVALID",
+                  "CODE_EXPIRED",
+                  "CODE_LOCKED",
+                  "PHONE_TAKEN",
+                  "INVALID_PHONE",
+                  "REFERRAL_CODE_INVALID",
+                  "REFERRAL_CODE_LOCKED",
+                  "PROFILE_INCOMPLETE"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "Safe to show to the user."
+              },
+              "field": {
+                "type": ["string", "null"],
+                "description": "The request field to blame, or null."
+              },
+              "requestId": {
+                "type": "string",
+                "description": "Also sent as X-Request-Id. Quote it in support."
+              }
+            },
+            "required": ["code", "message", "field", "requestId"]
+          }
+        },
+        "required": ["error"]
+      },
+      "HealthNotOk": {
+        "type": "object",
+        "properties": { "status": { "type": "string", "enum": ["not ok"] } },
+        "required": ["status"]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "The Worker is up (no database call)",
+        "responses": {
+          "200": {
+            "description": "Up.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthOk" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health/db": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "The database answers SELECT 1 (local and staging only)",
+        "responses": {
+          "200": {
+            "description": "The database answered.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthOk" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not served in this environment.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error, including missing configuration.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "503": {
+            "description": "The database did not answer. Details are in the logs, never the response.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthNotOk" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": ["Docs"],
+        "summary": "This OpenAPI document (local, preview and staging only)",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "additionalProperties": {} }
+              }
+            }
+          },
+          "404": {
+            "description": "Not served in this environment.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error, including missing configuration.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/docs": {
+      "get": {
+        "tags": ["Docs"],
+        "summary": "Swagger UI for this API (local, preview and staging only)",
+        "responses": {
+          "200": {
+            "description": "HTML page.",
+            "content": { "text/html": { "schema": { "type": "string" } } }
+          },
+          "404": {
+            "description": "Not served in this environment.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error, including missing configuration.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

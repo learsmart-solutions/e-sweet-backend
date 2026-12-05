@@ -1,57 +1,68 @@
-import { Hono } from 'hono';
-import { Client } from 'pg';
+import { createRoute, z } from '@hono/zod-openapi';
+import { sql } from 'drizzle-orm';
+import { appEnvOf, type AppEnvName } from '../shared/config';
+import { AppError, errorFacts } from '../shared/errors';
+import { logger } from '../shared/logger';
+import { createRouter, errorResponse } from './openapi';
 
-/** Opens a connection through Hyperdrive, runs SELECT 1, and arranges for the connection to close. */
-export type DbPing = (
-  connectionString: string,
-  waitUntil: (promise: Promise<unknown>) => void,
-) => Promise<void>;
+// The database check runs only where a stray call can't affect real customers. Production and
+// preview answer 404; a missing or unknown APP_ENV is a configuration error (500). Fail closed.
+const DB_CHECK_ENVIRONMENTS: ReadonlySet<AppEnvName> = new Set(['local', 'staging']);
 
-const TIMEOUT_MS = 5_000;
+const StatusOk = z.object({ status: z.literal('ok') }).openapi('HealthOk');
+const StatusNotOk = z.object({ status: z.literal('not ok') }).openapi('HealthNotOk');
 
-// The database check runs only where a stray call can't affect real customers.
-// Any other or missing APP_ENV disables it (fail closed).
-const DB_CHECK_ENVIRONMENTS: ReadonlySet<string> = new Set(['local', 'staging']);
+const healthRoute = createRoute({
+  method: 'get',
+  path: '/health',
+  tags: ['Health'],
+  summary: 'The Worker is up (no database call)',
+  responses: {
+    200: { description: 'Up.', content: { 'application/json': { schema: StatusOk } } },
+  },
+});
 
-export const pingDatabase: DbPing = async (connectionString, waitUntil) => {
-  // One client per request: Workers can't reuse a socket across requests, and Hyperdrive pools.
-  const client = new Client({
-    connectionString,
-    connectionTimeoutMillis: TIMEOUT_MS,
-    query_timeout: TIMEOUT_MS,
-  });
-  try {
-    await client.connect();
-    await client.query('SELECT 1');
-  } finally {
-    // Close after the response instead of delaying it; a failed close changes nothing here.
-    waitUntil(client.end().catch(() => undefined));
-  }
-};
+const healthDbRoute = createRoute({
+  method: 'get',
+  path: '/health/db',
+  tags: ['Health'],
+  summary: 'The database answers SELECT 1 (local and staging only)',
+  responses: {
+    200: {
+      description: 'The database answered.',
+      content: { 'application/json': { schema: StatusOk } },
+    },
+    404: errorResponse('Not served in this environment.'),
+    500: errorResponse('Server error, including missing configuration.'),
+    503: {
+      description: 'The database did not answer. Details are in the logs, never the response.',
+      content: { 'application/json': { schema: StatusNotOk } },
+    },
+  },
+});
 
-/**
- * What is safe to log about a failure: its code (like ECONNREFUSED or a SQLSTATE) if it has one,
- * otherwise the error's class name. Never the message or stack: they can contain hosts or users.
- */
-const errorSummary = (error: unknown): { code: string } | { name: string } =>
-  typeof error === 'object' && error !== null && 'code' in error && error.code != null
-    ? { code: String(error.code) }
-    : { name: error instanceof Error ? error.name : typeof error };
+export const healthRoutes = () => {
+  const routes = createRouter();
 
-export const healthRoutes = (ping: DbPing = pingDatabase) => {
-  const routes = new Hono<{ Bindings: Env }>();
+  routes.openapi(healthRoute, (c) => c.json({ status: 'ok' as const }, 200));
 
-  routes.get('/health', (c) => c.json({ status: 'ok' }));
-
-  routes.get('/health/db', async (c) => {
-    if (!DB_CHECK_ENVIRONMENTS.has(c.env?.APP_ENV ?? '')) return c.notFound();
+  routes.openapi(healthDbRoute, async (c) => {
+    if (!DB_CHECK_ENVIRONMENTS.has(appEnvOf(c.env))) throw new AppError('NOT_FOUND');
 
     try {
-      await ping(c.env.HYPERDRIVE.connectionString, (promise) => c.executionCtx.waitUntil(promise));
-      return c.json({ status: 'ok' });
+      const db = await c.var.getDb();
+      await db.execute(sql`select 1`);
+      return c.json({ status: 'ok' as const }, 200);
     } catch (error) {
-      console.error(JSON.stringify({ message: 'health_db_failed', ...errorSummary(error) }));
-      return c.json({ status: 'not ok' }, 503);
+      // Only the error's class name and code: its message can hold the host or user name.
+      const { errorName, driverCode } = errorFacts(error);
+      logger.error({
+        event: 'health_db_failed',
+        requestId: c.var.requestId,
+        errorName,
+        driverCode,
+      });
+      return c.json({ status: 'not ok' as const }, 503);
     }
   });
 
