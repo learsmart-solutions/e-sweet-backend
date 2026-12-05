@@ -75,3 +75,17 @@ export const formatLagos = (instant: Date): string => {
   const period = hours < 12 ? 'am' : 'pm';
   return `${lagos.getUTCDate()} ${MONTHS[lagos.getUTCMonth()]} ${lagos.getUTCFullYear()}, ${hour12}:${minutes} ${period}`;
 };
+
+export type LagosWeekday = 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat';
+const WEEKDAY_NAMES: readonly LagosWeekday[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** The weekday and minutes since midnight (0 to 1439) of an instant on the Lagos clock. */
+export const lagosWeekdayAndMinutes = (
+  instant: Date,
+): { weekday: LagosWeekday; minutes: number } => {
+  const lagos = asLagosWallClock(instant);
+  return {
+    weekday: WEEKDAY_NAMES[lagos.getUTCDay()]!,
+    minutes: lagos.getUTCHours() * 60 + lagos.getUTCMinutes(),
+  };
+};
