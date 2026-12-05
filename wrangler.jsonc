@@ -15,20 +15,27 @@
   // settings) stays with local tools. Each task adds the secret names it needs, in every env.
   "secrets": { "required": [] },
 
+  // Which deployment this is. Not inherited, so every environment sets its own.
+  // Code that must only run in some environments checks it and fails closed.
+  "vars": { "APP_ENV": "local" },
+
   // Bindings are not inherited by environments, so each one names its own Hyperdrive config.
   // Each Hyperdrive config points at the Neon branch of the same name (see README).
   "env": {
     "preview": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PREVIEW>" }],
       "secrets": { "required": [] },
+      "vars": { "APP_ENV": "preview" },
     },
     "staging": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_STAGING>" }],
       "secrets": { "required": [] },
+      "vars": { "APP_ENV": "staging" },
     },
     "production": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PRODUCTION>" }],
       "secrets": { "required": [] },
+      "vars": { "APP_ENV": "production" },
     },
   },
 }
