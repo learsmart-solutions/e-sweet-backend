@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { Staff } from '../modules/identity';
 import type { Db } from '../shared/db';
 import { AppError, ERROR_CODES, defaultMessage } from '../shared/errors';
 import { appEnvOf, type AppEnvName } from '../shared/config';
@@ -10,6 +11,8 @@ export type AppEnv = {
     requestId: string;
     /** The request's database handle; connects on first call. Await database calls one at a time. */
     getDb: () => Promise<Db>;
+    /** The signed-in staff member; set by requireStaff, never by the client. */
+    staff?: Staff;
   };
 };
 

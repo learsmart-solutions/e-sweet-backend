@@ -13,7 +13,7 @@
 
   // The only secrets the Worker receives. Anything else in .dev.vars (the local database
   // settings) stays with local tools. Each task adds the secret names it needs, in every env.
-  "secrets": { "required": [] },
+  "secrets": { "required": ["BETTER_AUTH_SECRET"] },
 
   // Which deployment this is. Not inherited, so every environment sets its own.
   // Code that must only run in some environments checks it and fails closed.
@@ -24,17 +24,17 @@
   "env": {
     "preview": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PREVIEW>" }],
-      "secrets": { "required": [] },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": { "APP_ENV": "preview" },
     },
     "staging": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0ec8d028377749bbbb49ddd184a6ad75" }],
-      "secrets": { "required": [] },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": { "APP_ENV": "staging" },
     },
     "production": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PRODUCTION>" }],
-      "secrets": { "required": [] },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": { "APP_ENV": "production" },
     },
   },
