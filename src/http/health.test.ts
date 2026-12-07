@@ -28,7 +28,9 @@ vi.mock('pg', () => ({
   }),
 }));
 
-import app from '../index';
+import { buildApp } from '../index';
+
+const app = buildApp();
 
 const CONNECTION_STRING = 'postgres://test-user@db.invalid/testdb';
 

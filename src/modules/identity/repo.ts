@@ -1,0 +1,98 @@
+import { sql } from 'drizzle-orm';
+import type { Executor, Tx } from '../../shared/tx';
+import { staffAccounts, staffUsers, type StaffRole } from './tables';
+
+// ---- Sign-in counters (fixed 15-minute windows, timed by the database clock) -----------------
+
+export const SIGN_IN_LIMITS = { email: 10, ip: 20, windowMinutes: 15 } as const;
+const EMAIL_BUCKET = 'staff_sign_in_email';
+const IP_BUCKET = 'staff_sign_in_ip';
+const WINDOW = sql.raw(`interval '${SIGN_IN_LIMITS.windowMinutes} minutes'`);
+
+/**
+ * Counts one attempt for the email and one for the IP before the password is checked, and returns
+ * the new counts. One atomic upsert per counter, so concurrent requests each get their own count:
+ * 100 requests sent at once still get only `limit` password checks. A window older than 15 minutes
+ * starts again at 1.
+ */
+export const countSignInAttempt = async (
+  exec: Executor,
+  keys: { email: string; ip: string },
+): Promise<{ email: number; ip: number }> => {
+  const { rows } = await exec.execute<{ bucket: string; count: number }>(sql`
+    insert into auth_rate_limits as r (bucket, key, window_started_at, count)
+    values (${EMAIL_BUCKET}, ${keys.email}, now(), 1), (${IP_BUCKET}, ${keys.ip}, now(), 1)
+    on conflict (bucket, key) do update set
+      count = case when r.window_started_at <= now() - ${WINDOW} then 1 else r.count + 1 end,
+      window_started_at =
+        case when r.window_started_at <= now() - ${WINDOW} then now() else r.window_started_at end
+    returning bucket, count`);
+  const count = (bucket: string) => rows.find((row) => row.bucket === bucket)?.count ?? 0;
+  return { email: count(EMAIL_BUCKET), ip: count(IP_BUCKET) };
+};
+
+/** A successful sign-in clears the email's count and gives back its attempt on the IP. */
+export const forgiveSignIn = async (
+  exec: Executor,
+  keys: { email: string; ip: string },
+): Promise<void> => {
+  await exec.execute(
+    sql`delete from auth_rate_limits where bucket = ${EMAIL_BUCKET} and key = ${keys.email}`,
+  );
+  await exec.execute(sql`
+    update auth_rate_limits set count = greatest(count - 1, 0)
+     where bucket = ${IP_BUCKET} and key = ${keys.ip}`);
+};
+
+/** Windows that ended are never read again: deleting them caps the table's size. */
+export const deleteExpiredSignInWindows = async (exec: Executor): Promise<number> => {
+  const result = await exec.execute(
+    sql`delete from auth_rate_limits where window_started_at <= now() - ${WINDOW}`,
+  );
+  return result.rowCount ?? 0;
+};
+
+// ---- Idle limit ------------------------------------------------------------------------------
+
+export const IDLE_MINUTES = 60;
+const TOUCH_EVERY_MINUTES = 5;
+
+/** active: used within the idle limit. stale: last write older than 5 minutes. */
+export const sessionActivity = async (
+  exec: Executor,
+  sessionId: string,
+): Promise<{ active: boolean; stale: boolean } | undefined> => {
+  const { rows } = await exec.execute<{ active: boolean; stale: boolean }>(sql`
+    select last_seen_at > now() - ${sql.raw(`interval '${IDLE_MINUTES} minutes'`)} as active,
+           last_seen_at < now() - ${sql.raw(`interval '${TOUCH_EVERY_MINUTES} minutes'`)} as stale
+      from staff_sessions where id = ${sessionId}`);
+  return rows[0];
+};
+
+export const touchSession = async (exec: Executor, sessionId: string): Promise<void> => {
+  await exec.execute(sql`update staff_sessions set last_seen_at = now() where id = ${sessionId}`);
+};
+
+export const deleteSession = async (exec: Executor, sessionId: string): Promise<void> => {
+  await exec.execute(sql`delete from staff_sessions where id = ${sessionId}`);
+};
+
+// ---- Creating staff --------------------------------------------------------------------------
+
+/** The user and its password ("credential") account, the way Better Auth's sign-up writes them. */
+export const insertStaffWithPassword = async (
+  tx: Tx,
+  input: { email: string; name: string; role: StaffRole; passwordHash: string },
+): Promise<{ id: string }> => {
+  const [user] = await tx
+    .insert(staffUsers)
+    .values({ email: input.email, name: input.name, role: input.role })
+    .returning({ id: staffUsers.id });
+  await tx.insert(staffAccounts).values({
+    userId: user!.id,
+    accountId: user!.id,
+    providerId: 'credential',
+    password: input.passwordHash,
+  });
+  return user!;
+};

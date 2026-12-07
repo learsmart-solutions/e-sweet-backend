@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src';
 import { runSeed } from '../../db/seed';
@@ -54,13 +54,16 @@ describe('seed and store settings', () => {
   });
 });
 
+// Found by name, so the test survives renumbering when migrations are regenerated.
+const DEFAULT_ROW_MIGRATION = readdirSync('db/migrations').find((name) =>
+  name.endsWith('_store_settings_default_row.sql'),
+)!;
+
 describe('a new environment', () => {
   // Puts the settings row back exactly as the migration leaves it.
   const asMigrated = async () => {
     await conn.client.query('truncate store_settings');
-    await conn.client.query(
-      readFileSync('db/migrations/0001_store_settings_default_row.sql', 'utf8'),
-    );
+    await conn.client.query(readFileSync(`db/migrations/${DEFAULT_ROW_MIGRATION}`, 'utf8'));
   };
 
   it('answers GET /api/store before any seed: paused and closed, not an error', async () => {

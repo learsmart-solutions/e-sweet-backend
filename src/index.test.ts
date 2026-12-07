@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import app from './index';
+import { buildApp } from './index';
+
+const app = buildApp();
 
 describe('GET /api/health', () => {
   it('reports ok', async () => {

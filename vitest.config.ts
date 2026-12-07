@@ -14,6 +14,8 @@ export default defineConfig({
           name: 'integration',
           include: ['tests/integration/**/*.test.ts'],
           fileParallelism: false,
+          // Sign-in tests run real Argon2id (about a third of a second per hash), up to 20 times.
+          testTimeout: 60_000,
         },
       },
     ],

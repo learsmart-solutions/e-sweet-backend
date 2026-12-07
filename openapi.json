@@ -6,6 +6,13 @@
     "description": "Errors use { error: { code, message, field, requestId } }."
   },
   "components": {
+    "securitySchemes": {
+      "staffSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-esweet_staff_session"
+      }
+    },
     "schemas": {
       "HealthOk": {
         "type": "object",
@@ -200,6 +207,32 @@
         },
         "required": ["open", "close"],
         "description": "Today’s hours in Lagos time, or null if closed all day."
+      },
+      "StaffResponse": {
+        "type": "object",
+        "properties": { "staff": { "$ref": "#/components/schemas/Staff" } },
+        "required": ["staff"]
+      },
+      "Staff": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "email": { "type": "string" },
+          "role": {
+            "type": "string",
+            "enum": ["admin", "kitchen", "counter", "dispatcher"]
+          }
+        },
+        "required": ["id", "name", "email", "role"]
+      },
+      "StaffSignIn": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "required": ["email", "password"]
       }
     },
     "parameters": {}
@@ -302,6 +335,107 @@
           },
           "500": {
             "description": "Server error, including settings not set up.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/auth/sign-in": {
+      "post": {
+        "tags": ["Staff"],
+        "summary": "Sign in with email and password; sets the session cookie",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/StaffSignIn" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in. The session is in an httpOnly cookie, never in the body.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_CREDENTIALS: unknown email or wrong password (same answer).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED: too many failed attempts for this email or network.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/auth/sign-out": {
+      "post": {
+        "tags": ["Staff"],
+        "summary": "End the session on the server and clear the cookie",
+        "security": [{ "staffSession": [] }],
+        "responses": {
+          "204": {
+            "description": "Signed out (also when there was no session)."
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/me": {
+      "get": {
+        "tags": ["Staff"],
+        "summary": "The signed-in staff member",
+        "security": [{ "staffSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no session, or it ended (12 h, 1 h idle, signed out).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

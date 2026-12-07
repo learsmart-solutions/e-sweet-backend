@@ -1,6 +1,8 @@
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
+import { runScheduled } from './jobs/scheduled';
 import { menuRoutes } from './modules/catalog';
+import { staffRoutes } from './modules/identity';
 import { storeRoutes } from './modules/settings';
 
 /** Builds the Worker's app. Tests build their own copies; the Worker uses the default export. */
@@ -9,6 +11,14 @@ export const buildApp = () =>
     api.route('/', healthRoutes());
     api.route('/', menuRoutes());
     api.route('/', storeRoutes());
+    api.route('/staff', staffRoutes());
   });
 
-export default buildApp();
+const app = buildApp();
+
+export default {
+  fetch: app.fetch,
+  scheduled: (controller, env, ctx) => {
+    ctx.waitUntil(runScheduled(controller.cron, env));
+  },
+} satisfies ExportedHandler<Env>;

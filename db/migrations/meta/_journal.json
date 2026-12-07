@@ -5,15 +5,29 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796559202105,
-      "tag": "0000_catalog_and_store_settings",
+      "when": 1796493458262,
+      "tag": "0000_staff_auth_and_audit",
       "breakpoints": true
     },
     {
       "idx": 1,
       "version": "7",
-      "when": 1796559208757,
-      "tag": "0001_store_settings_default_row",
+      "when": 1796493462842,
+      "tag": "0001_audit_log_append_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796632629313,
+      "tag": "0002_catalog_and_store_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796632634859,
+      "tag": "0003_store_settings_default_row",
       "breakpoints": true
     }
   ]

@@ -13,28 +13,32 @@
 
   // The only secrets the Worker receives. Anything else in .dev.vars (the local database
   // settings) stays with local tools. Each task adds the secret names it needs, in every env.
-  "secrets": { "required": [] },
+  "secrets": { "required": ["BETTER_AUTH_SECRET"] },
 
   // Which deployment this is. Not inherited, so every environment sets its own.
   // Code that must only run in some environments checks it and fails closed.
   "vars": { "APP_ENV": "local" },
+
+  // Daily jobs (src/jobs/scheduled.ts, DAILY_CRON): 02:30 UTC = 03:30 Lagos. Inherited by every
+  // environment.
+  "triggers": { "crons": ["30 2 * * *"] },
 
   // Bindings are not inherited by environments, so each one names its own Hyperdrive config.
   // Each Hyperdrive config points at the Neon branch of the same name (see README).
   "env": {
     "preview": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PREVIEW>" }],
-      "secrets": { "required": [] },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": { "APP_ENV": "preview" },
     },
     "staging": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0ec8d028377749bbbb49ddd184a6ad75" }],
-      "secrets": { "required": [] },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": { "APP_ENV": "staging" },
     },
     "production": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PRODUCTION>" }],
-      "secrets": { "required": [] },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": { "APP_ENV": "production" },
     },
   },
