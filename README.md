@@ -76,7 +76,7 @@ Safeguards against using production data by accident:
 
 - **Local dev never uses a deployed Hyperdrive config.** `npm run dev` connects only to the string in `.dev.vars`, and Wrangler refuses to start if that string is missing. Don't run `wrangler dev --remote`.
 - **No production credentials in `.dev.vars`.** Production connection strings live only in Neon and in the production Hyperdrive config.
-- **The migration guard checks the database itself, not just its label.** `drizzle.config.ts` holds the production Neon endpoint ID, which isn't secret. Any database command whose host starts with it, or whose `DATABASE_BRANCH` is `production`, is refused unless `CONFIRM_PRODUCTION_DB=production` is set for that one command. Commands are also refused when `DATABASE_URL` and `DATABASE_BRANCH` come from different places (one from the shell, one from `.dev.vars`). Any non-production branch name is accepted.
+- **The migration guard checks the database itself, not just its label.** `db/target.ts` holds the production Neon endpoint ID (used by `drizzle.config.ts` and the seed), which isn't secret. Any database command whose host starts with it, or whose `DATABASE_BRANCH` is `production`, is refused unless `CONFIRM_PRODUCTION_DB=production` is set for that one command. Commands are also refused when `DATABASE_URL` and `DATABASE_BRANCH` come from different places (one from the shell, one from `.dev.vars`). Any non-production branch name is accepted.
 - **The Worker sees only the secrets listed in `wrangler.jsonc` under `secrets.required`.** The local database settings in `.dev.vars` stay with local tools. Worker code reaches the database only through `c.env.HYPERDRIVE.connectionString`, which behaves the same locally and when deployed.
 - **Always deploy with `--env preview|staging|production`.** Without `--env`, Wrangler only warns ("no target environment was specified") and carries on. The top-level Hyperdrive ID is a placeholder that should make the deploy fail, but this is not yet verified.
 
@@ -91,7 +91,7 @@ Staging runs merged code only: deploy from an up-to-date `main`, never from a fe
 **Once, before the first deploy** (steps 2 and 3 are done for staging; kept for the other environments)
 
 1. `npx wrangler login`, then `npx wrangler whoami`: it must show the e'sweet Cloudflare account.
-2. The production Neon endpoint ID lives in `drizzle.config.ts` (`PRODUCTION_ENDPOINT_ID`). Change it only if the production database is ever replaced.
+2. The production Neon endpoint ID lives in `db/target.ts` (`PRODUCTION_ENDPOINT_ID`). Change it only if the production database is ever replaced.
 3. Create the staging Hyperdrive config from the Neon `staging` branch's **direct** (non-pooled) connection string:
 
    ```sh
@@ -147,6 +147,7 @@ Secrets: none yet (`secrets.required` is empty). When a task adds a name, set it
 | `npm run db:generate` | Generate a migration from the schema |
 | `npm run db:check` | Print the target database and check migrations, without connecting |
 | `npm run db:migrate` | Apply migrations |
+| `npm run db:seed` | Load the sample menu and store settings (never production; safe to run twice) |
 | `npm run deploy:staging` | Deploy to staging (`wrangler deploy --env staging`) |
 
 ### Integration tests

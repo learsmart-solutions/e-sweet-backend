@@ -3,6 +3,7 @@ import {
   fixedClock,
   formatLagos,
   lagosDate,
+  lagosWeekdayAndMinutes,
   lagosDayRangeUtc,
   slotStart,
   systemClock,
@@ -122,5 +123,26 @@ describe('formatLagos', () => {
 
   it('shows the Lagos date when UTC is still the day before', () => {
     expect(formatLagos(utc('2026-12-03T23:30:00Z'))).toBe('4 Dec 2026, 12:30 am');
+  });
+});
+
+describe('lagosWeekdayAndMinutes', () => {
+  it('reads the weekday and minutes on the Lagos clock', () => {
+    // 2026-12-07 is a Monday; 09:00 UTC is 10:00 in Lagos.
+    expect(lagosWeekdayAndMinutes(utc('2026-12-07T09:00:00Z'))).toEqual({
+      weekday: 'mon',
+      minutes: 600,
+    });
+  });
+
+  it('moves to the next Lagos day an hour before UTC midnight', () => {
+    expect(lagosWeekdayAndMinutes(utc('2026-12-06T22:59:00Z'))).toEqual({
+      weekday: 'sun',
+      minutes: 1439,
+    });
+    expect(lagosWeekdayAndMinutes(utc('2026-12-06T23:00:00Z'))).toEqual({
+      weekday: 'mon',
+      minutes: 0,
+    });
   });
 });
