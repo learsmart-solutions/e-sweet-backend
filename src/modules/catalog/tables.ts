@@ -17,6 +17,8 @@ export const categories = pgTable('categories', {
   slug: text('slug').notNull().unique('categories_slug_key'),
   name: text('name').notNull(),
   sortOrder: integer('sort_order').notNull().default(0),
+  // Archived categories, and every item in them, are hidden from the public menu.
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

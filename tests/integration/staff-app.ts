@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
 import { buildApp } from '../../src';
@@ -91,6 +92,16 @@ export const makeAdmin = async (db: Db): Promise<TestStaff> => {
   const email = nextEmail('admin');
   const { id } = await createAdmin(db, { email, name: 'Test Admin', password: PASSWORD });
   return { id, email, password: PASSWORD, role: 'admin' };
+};
+
+/**
+ * A staff member with another role. Invites (which make these in production) come in a later PR,
+ * so this makes an admin through createAdmin and then changes the role directly in the database.
+ */
+export const makeStaffAs = async (db: Db, role: StaffRole): Promise<TestStaff> => {
+  const admin = await makeAdmin(db);
+  await db.execute(sql`update staff_users set role = ${role} where id = ${admin.id}`);
+  return { ...admin, role };
 };
 
 export const signedIn = async (client: StaffClient, staff: TestStaff): Promise<string> => {

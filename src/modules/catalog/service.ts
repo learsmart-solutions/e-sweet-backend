@@ -1,12 +1,40 @@
-import { lagosDate, type Clock } from '../../shared/time';
-import type { Executor } from '../../shared/tx';
-import type { Menu } from './schemas';
+import type { z } from '@hono/zod-openapi';
+import * as audit from '../audit';
+import type { AuditActor } from '../audit';
+import { AppError } from '../../shared/errors';
+import { kobo } from '../../shared/money';
+import { lagosDate, systemClock, type Clock } from '../../shared/time';
+import { withTx, type Executor, type Tx } from '../../shared/tx';
 import {
+  CategoryPatchBody,
+  MenuItemPatchBody,
+  NewCategoryBody,
+  NewMenuItemBody,
+  slugify,
+  type AdminCategory,
+  type AdminMenu,
+  type AdminMenuItem,
+  type CategoryPatch,
+  type Menu,
+  type MenuItemPatch,
+  type NewMenuItem,
+} from './schemas';
+import {
+  insertCategory,
+  insertMenuItem,
   listActiveMenuRows,
+  listAllForAdmin,
+  lockCategory,
+  lockMenuItem,
+  updateCategory as updateCategoryRow,
+  updateMenuItemRow,
   upsertCategories,
   upsertItems,
+  type CategoryRow,
   type CategorySeed,
   type ItemSeed,
+  type MenuItemChanges,
+  type MenuItemRow,
   type MenuRow,
 } from './repo';
 
@@ -49,3 +77,301 @@ export const seedCatalog = async (
   await upsertCategories(db, data.categories);
   await upsertItems(db, data.items);
 };
+
+// ---- Admin ----
+// Each write: one transaction that locks the row, applies the change and records the audit row,
+// so the change and its audit row commit or roll back together.
+
+export type AdminOptions = { clock?: Clock; requestId?: string };
+
+const SLUG_TAKEN = {
+  categories_slug_key: { code: 'CONFLICT', field: 'slug' },
+  menu_items_slug_key: { code: 'CONFLICT', field: 'slug' },
+} as const;
+
+const toAdminCategory = (row: CategoryRow): AdminCategory => ({
+  id: row.id,
+  slug: row.slug,
+  name: row.name,
+  sortOrder: row.sortOrder,
+  archived: row.archivedAt !== null,
+});
+
+const toAdminItem = (row: MenuItemRow, today: string): AdminMenuItem => ({
+  id: row.id,
+  slug: row.slug,
+  categoryId: row.categoryId,
+  name: row.name,
+  description: row.description,
+  priceKobo: row.priceKobo,
+  badge: row.badge,
+  image: row.imageUrl,
+  sortOrder: row.sortOrder,
+  soldOutToday: row.soldOutOn === today,
+  archived: row.archivedAt !== null,
+});
+
+// Audit snapshots. The audit module hides any key called "name" (meant for people), so menu
+// names are stored as categoryName and itemName.
+const categoryAudit = (row: CategoryRow) => ({
+  slug: row.slug,
+  categoryName: row.name,
+  sortOrder: row.sortOrder,
+  archived: row.archivedAt !== null,
+});
+const itemAudit = (row: MenuItemRow) => ({
+  slug: row.slug,
+  categoryId: row.categoryId,
+  itemName: row.name,
+  description: row.description,
+  priceKobo: row.priceKobo,
+  badge: row.badge,
+  image: row.imageUrl,
+  sortOrder: row.sortOrder,
+  soldOutOn: row.soldOutOn,
+  archived: row.archivedAt !== null,
+});
+
+const todayIn = (options: AdminOptions) => lagosDate((options.clock ?? systemClock).now());
+
+const lockCategoryOr404 = async (tx: Tx, id: string): Promise<CategoryRow> => {
+  const row = await lockCategory(tx, id);
+  if (!row) throw new AppError('NOT_FOUND');
+  return row;
+};
+const lockItemOr404 = async (tx: Tx, id: string): Promise<MenuItemRow> => {
+  const row = await lockMenuItem(tx, id);
+  if (!row) throw new AppError('NOT_FOUND');
+  return row;
+};
+/** An item may only be placed in a category that exists and is not archived. */
+const usableCategory = async (tx: Tx, categoryId: string): Promise<void> => {
+  const category = await lockCategory(tx, categoryId);
+  if (!category) throw new AppError('NOT_FOUND', { field: 'categoryId' });
+  if (category.archivedAt !== null) {
+    throw new AppError('CONFLICT', {
+      field: 'categoryId',
+      message: 'That category is archived. Restore it first.',
+    });
+  }
+};
+
+export const listMenuForAdmin = async (
+  db: Executor,
+  options: AdminOptions = {},
+): Promise<AdminMenu> => {
+  const today = todayIn(options);
+  const { categories, items } = await listAllForAdmin(db);
+  return {
+    categories: categories.map(toAdminCategory),
+    items: items.map((row) => toAdminItem(row, today)),
+  };
+};
+
+export const createCategory = (
+  db: Executor,
+  actor: AuditActor,
+  input: z.input<typeof NewCategoryBody>,
+  options: AdminOptions = {},
+): Promise<AdminCategory> => {
+  const body = NewCategoryBody.parse(input);
+  return withTx(
+    db,
+    async (tx) => {
+      const row = await insertCategory(tx, {
+        slug: body.slug ?? slugify(body.name),
+        name: body.name,
+        sortOrder: body.sortOrder,
+      });
+      await audit.record(tx, {
+        actor,
+        action: 'category.created',
+        entity: { type: 'category', id: row.id },
+        after: categoryAudit(row),
+        requestId: options.requestId,
+      });
+      return toAdminCategory(row);
+    },
+    { constraints: SLUG_TAKEN },
+  );
+};
+
+export const updateCategory = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  input: CategoryPatch,
+  options: AdminOptions = {},
+): Promise<AdminCategory> => {
+  const patch = CategoryPatchBody.parse(input);
+  return withTx(db, async (tx) => {
+    const before = await lockCategoryOr404(tx, id);
+    const row = await updateCategoryRow(tx, id, patch);
+    await audit.record(tx, {
+      actor,
+      action: 'category.updated',
+      entity: { type: 'category', id },
+      before: categoryAudit(before),
+      after: categoryAudit(row),
+      requestId: options.requestId,
+    });
+    return toAdminCategory(row);
+  });
+};
+
+/** Archive or restore. Asking for the state it is already in changes nothing and records nothing. */
+export const setCategoryArchived = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  archived: boolean,
+  options: AdminOptions = {},
+): Promise<AdminCategory> =>
+  withTx(db, async (tx) => {
+    const before = await lockCategoryOr404(tx, id);
+    if ((before.archivedAt !== null) === archived) return toAdminCategory(before);
+    const row = await updateCategoryRow(tx, id, {
+      archivedAt: archived ? (options.clock ?? systemClock).now() : null,
+    });
+    await audit.record(tx, {
+      actor,
+      action: archived ? 'category.archived' : 'category.restored',
+      entity: { type: 'category', id },
+      before: categoryAudit(before),
+      after: categoryAudit(row),
+      requestId: options.requestId,
+    });
+    return toAdminCategory(row);
+  });
+
+export const createMenuItem = (
+  db: Executor,
+  actor: AuditActor,
+  input: NewMenuItem,
+  options: AdminOptions = {},
+): Promise<AdminMenuItem> => {
+  const body = NewMenuItemBody.parse(input);
+  return withTx(
+    db,
+    async (tx) => {
+      await usableCategory(tx, body.categoryId);
+      const row = await insertMenuItem(tx, {
+        slug: body.slug ?? slugify(body.name),
+        categoryId: body.categoryId,
+        name: body.name,
+        description: body.description,
+        priceKobo: kobo(body.priceKobo),
+        badge: body.badge,
+        imageUrl: body.image,
+        sortOrder: body.sortOrder,
+      });
+      await audit.record(tx, {
+        actor,
+        action: 'menu_item.created',
+        entity: { type: 'menu_item', id: row.id },
+        after: itemAudit(row),
+        requestId: options.requestId,
+      });
+      return toAdminItem(row, todayIn(options));
+    },
+    { constraints: SLUG_TAKEN },
+  );
+};
+
+export const updateMenuItem = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  input: MenuItemPatch,
+  options: AdminOptions = {},
+): Promise<AdminMenuItem> => {
+  const { image, priceKobo, ...rest } = MenuItemPatchBody.parse(input);
+  const changes: MenuItemChanges = {
+    ...rest,
+    ...(image === undefined ? {} : { imageUrl: image }),
+    ...(priceKobo === undefined ? {} : { priceKobo: kobo(priceKobo) }),
+  };
+  return withTx(db, async (tx) => {
+    const before = await lockItemOr404(tx, id);
+    if (changes.categoryId !== undefined && changes.categoryId !== before.categoryId) {
+      await usableCategory(tx, changes.categoryId);
+    }
+    const row = await updateMenuItemRow(tx, id, changes);
+    await audit.record(tx, {
+      actor,
+      action: 'menu_item.updated',
+      entity: { type: 'menu_item', id },
+      before: itemAudit(before),
+      after: itemAudit(row),
+      requestId: options.requestId,
+    });
+    return toAdminItem(row, todayIn(options));
+  });
+};
+
+/** Locks the item, applies one state change and audits it; no change when it is already so. */
+const changeItemState = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  options: AdminOptions,
+  action: string,
+  decide: (row: MenuItemRow, today: string) => MenuItemChanges | null,
+): Promise<AdminMenuItem> =>
+  withTx(db, async (tx) => {
+    const today = todayIn(options);
+    const before = await lockItemOr404(tx, id);
+    const changes = decide(before, today);
+    if (changes === null) return toAdminItem(before, today);
+    const row = await updateMenuItemRow(tx, id, changes);
+    await audit.record(tx, {
+      actor,
+      action,
+      entity: { type: 'menu_item', id },
+      before: itemAudit(before),
+      after: itemAudit(row),
+      requestId: options.requestId,
+    });
+    return toAdminItem(row, today);
+  });
+
+export const setMenuItemArchived = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  archived: boolean,
+  options: AdminOptions = {},
+): Promise<AdminMenuItem> =>
+  changeItemState(
+    db,
+    actor,
+    id,
+    options,
+    archived ? 'menu_item.archived' : 'menu_item.restored',
+    (row) =>
+      (row.archivedAt !== null) === archived
+        ? null
+        : { archivedAt: archived ? (options.clock ?? systemClock).now() : null },
+  );
+
+/** Sold out for the rest of today (Lagos). It clears itself at Lagos midnight. */
+export const markSoldOut = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  options: AdminOptions = {},
+): Promise<AdminMenuItem> =>
+  changeItemState(db, actor, id, options, 'menu_item.sold_out', (row, today) =>
+    row.soldOutOn === today ? null : { soldOutOn: today },
+  );
+
+/** Available again today. A date from an earlier day is cleared too (it no longer counted). */
+export const clearSoldOut = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  options: AdminOptions = {},
+): Promise<AdminMenuItem> =>
+  changeItemState(db, actor, id, options, 'menu_item.sold_out_cleared', (row) =>
+    row.soldOutOn === null ? null : { soldOutOn: null },
+  );

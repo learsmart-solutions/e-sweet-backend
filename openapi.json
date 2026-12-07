@@ -233,6 +233,163 @@
           "password": { "type": "string", "minLength": 1, "maxLength": 128 }
         },
         "required": ["email", "password"]
+      },
+      "AdminMenu": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AdminCategory" }
+          },
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AdminMenuItem" }
+          }
+        },
+        "required": ["categories", "items"]
+      },
+      "AdminCategory": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "sortOrder": { "type": "integer" },
+          "archived": { "type": "boolean" }
+        },
+        "required": ["id", "slug", "name", "sortOrder", "archived"]
+      },
+      "AdminMenuItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" },
+          "categoryId": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "priceKobo": { "type": "integer" },
+          "badge": { "type": ["string", "null"] },
+          "image": { "type": ["string", "null"] },
+          "sortOrder": { "type": "integer" },
+          "soldOutToday": {
+            "type": "boolean",
+            "description": "Clears itself at Lagos midnight."
+          },
+          "archived": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "slug",
+          "categoryId",
+          "name",
+          "description",
+          "priceKobo",
+          "badge",
+          "image",
+          "sortOrder",
+          "soldOutToday",
+          "archived"
+        ]
+      },
+      "NewCategory": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "slug": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Set once, never changed. Made from the name when left out.",
+            "example": "party-jollof-rice"
+          },
+          "sortOrder": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 0
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "CategoryPatch": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        },
+        "additionalProperties": false
+      },
+      "NewMenuItem": {
+        "type": "object",
+        "properties": {
+          "categoryId": { "type": "string", "format": "uuid" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "slug": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Set once, never changed. Made from the name when left out.",
+            "example": "party-jollof-rice"
+          },
+          "description": { "type": "string", "maxLength": 500, "default": "" },
+          "priceKobo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "Integer kobo: ₦1,500 is 150000.",
+            "example": 250000
+          },
+          "badge": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 30,
+            "default": null
+          },
+          "image": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "format": "uri",
+            "default": null,
+            "description": "An https link to the photo. Uploads come later."
+          },
+          "sortOrder": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 0
+          }
+        },
+        "required": ["categoryId", "name", "priceKobo"],
+        "additionalProperties": false
+      },
+      "MenuItemPatch": {
+        "type": "object",
+        "properties": {
+          "categoryId": { "type": "string", "format": "uuid" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "type": "string", "maxLength": 500 },
+          "priceKobo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "Integer kobo: ₦1,500 is 150000.",
+            "example": 250000
+          },
+          "badge": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 30
+          },
+          "image": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "format": "uri",
+            "description": "An https link to the photo. Uploads come later."
+          },
+          "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        },
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -436,6 +593,699 @@
           },
           "401": {
             "description": "UNAUTHENTICATED: no session, or it ended (12 h, 1 h idle, signed out).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu": {
+      "get": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Every category and item, archived ones included",
+        "responses": {
+          "200": {
+            "description": "The full menu.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AdminMenu" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/categories": {
+      "post": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Create a category",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewCategory" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": { "$ref": "#/components/schemas/AdminCategory" }
+                  },
+                  "required": ["category"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT (field slug): that slug is taken.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/categories/{id}": {
+      "patch": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Rename or reorder a category",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CategoryPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": { "$ref": "#/components/schemas/AdminCategory" }
+                  },
+                  "required": ["category"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/categories/{id}/archive": {
+      "post": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Archive a category: it and its items leave the menu",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": { "$ref": "#/components/schemas/AdminCategory" }
+                  },
+                  "required": ["category"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/categories/{id}/restore": {
+      "post": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Restore an archived category",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": { "$ref": "#/components/schemas/AdminCategory" }
+                  },
+                  "required": ["category"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu-items": {
+      "post": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Create a menu item",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewMenuItem" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": { "$ref": "#/components/schemas/AdminMenuItem" }
+                  },
+                  "required": ["item"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND (field categoryId): no such category.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT: slug taken (field slug) or category archived (field categoryId).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu-items/{id}": {
+      "patch": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Edit a menu item, including its price",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MenuItemPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": { "$ref": "#/components/schemas/AdminMenuItem" }
+                  },
+                  "required": ["item"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT (field categoryId): that category is archived.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu-items/{id}/archive": {
+      "post": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Archive a menu item: it leaves the menu",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": { "$ref": "#/components/schemas/AdminMenuItem" }
+                  },
+                  "required": ["item"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu-items/{id}/restore": {
+      "post": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Restore an archived menu item",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": { "$ref": "#/components/schemas/AdminMenuItem" }
+                  },
+                  "required": ["item"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu-items/{id}/sold-out": {
+      "put": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Sold out for the rest of today (clears at Lagos midnight)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": { "$ref": "#/components/schemas/AdminMenuItem" }
+                  },
+                  "required": ["item"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Admin: menu"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Available again today",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": { "$ref": "#/components/schemas/AdminMenuItem" }
+                  },
+                  "required": ["item"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
