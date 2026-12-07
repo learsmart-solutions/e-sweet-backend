@@ -79,6 +79,136 @@
         "properties": { "status": { "type": "string", "enum": ["not ok"] } },
         "required": ["status"]
       },
+      "Menu": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/MenuCategory" }
+          }
+        },
+        "required": ["categories"],
+        "example": {
+          "categories": [
+            {
+              "id": "3f1c9a52-0d7e-4b7a-9a43-6a1d2c8e5b10",
+              "slug": "rice-dishes",
+              "name": "Rice & Pasta",
+              "items": [
+                {
+                  "id": "8b2e4c17-5a39-4f0e-b6d1-2e9c7a40d3f5",
+                  "slug": "jollof-rice",
+                  "name": "Party jollof rice",
+                  "description": "Smoky party-style jollof, served with fried plantain.",
+                  "priceKobo": 250000,
+                  "badge": "Bestseller",
+                  "category": "Rice & Pasta",
+                  "image": null,
+                  "soldOutToday": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "MenuCategory": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/MenuItem" }
+          }
+        },
+        "required": ["id", "slug", "name", "items"]
+      },
+      "MenuItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "priceKobo": {
+            "type": "integer",
+            "description": "Integer kobo: ₦1,500 is 150000."
+          },
+          "badge": { "type": ["string", "null"] },
+          "category": {
+            "type": "string",
+            "description": "The name of the category this item is listed under."
+          },
+          "image": { "type": ["string", "null"] },
+          "soldOutToday": {
+            "type": "boolean",
+            "description": "Sold out for the current Lagos day. Clears itself at Lagos midnight."
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "priceKobo",
+          "badge",
+          "category",
+          "image",
+          "soldOutToday"
+        ]
+      },
+      "Store": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "boolean",
+            "description": "Inside today’s opening hours (Lagos time) and not paused."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Ordering switched off by staff."
+          },
+          "packUnitFeeKobo": { "type": "integer" },
+          "deliveryFeeKobo": { "type": "integer" },
+          "timezone": { "type": "string", "enum": ["Africa/Lagos"] },
+          "todayHours": { "$ref": "#/components/schemas/DayHours" }
+        },
+        "required": [
+          "open",
+          "paused",
+          "packUnitFeeKobo",
+          "deliveryFeeKobo",
+          "timezone",
+          "todayHours"
+        ],
+        "example": {
+          "open": true,
+          "paused": false,
+          "packUnitFeeKobo": 20000,
+          "deliveryFeeKobo": 100000,
+          "timezone": "Africa/Lagos",
+          "todayHours": { "open": "10:00", "close": "21:00" }
+        }
+      },
+      "DayHours": {
+        "type": ["object", "null"],
+        "properties": {
+          "open": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "example": "10:00",
+            "description": "Lagos time, HH:MM."
+          },
+          "close": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "example": "21:00"
+          }
+        },
+        "required": ["open", "close"],
+        "description": "Today’s hours in Lagos time, or null if closed all day."
+      },
       "StaffResponse": {
         "type": "object",
         "properties": { "staff": { "$ref": "#/components/schemas/Staff" } },
@@ -202,6 +332,56 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HealthNotOk" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menu": {
+      "get": {
+        "tags": ["Menu"],
+        "summary": "The menu: categories with their items (public)",
+        "description": "Archived items are hidden. Sold-out and paused state is never cached: do not cache this response.",
+        "responses": {
+          "200": {
+            "description": "The menu.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Menu" }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store": {
+      "get": {
+        "tags": ["Store"],
+        "summary": "Is the store open, paused, fees and today’s hours (public)",
+        "description": "Never cached: do not cache this response.",
+        "responses": {
+          "200": {
+            "description": "Store status.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Store" }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error, including settings not set up.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
           }

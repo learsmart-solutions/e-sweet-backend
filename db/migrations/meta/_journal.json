@@ -19,8 +19,22 @@
     {
       "idx": 2,
       "version": "7",
-      "when": 1796499581088,
-      "tag": "0002_staff_invites",
+      "when": 1796632629313,
+      "tag": "0002_catalog_and_store_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796632634859,
+      "tag": "0003_store_settings_default_row",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796635982223,
+      "tag": "0004_staff_invites",
       "breakpoints": true
     }
   ]
