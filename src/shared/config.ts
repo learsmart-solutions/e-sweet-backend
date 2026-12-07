@@ -10,10 +10,12 @@ export type Config = {
   appEnv: AppEnvName;
   /** Hyperdrive's connection string; the only way Worker code reaches the database. */
   databaseUrl: string;
+  /** Signs staff session cookies and keys the sign-in counters. At least 32 characters. */
+  authSecret: string;
 };
 
 /** Every key the Worker reads. Also the only values the logger accepts for configKey. */
-export const CONFIG_KEYS = ['APP_ENV', 'HYPERDRIVE'] as const;
+export const CONFIG_KEYS = ['APP_ENV', 'HYPERDRIVE', 'BETTER_AUTH_SECRET'] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
 export class ConfigError extends Error {
@@ -45,8 +47,20 @@ export const databaseUrlOf = (env: unknown): string => {
   return value;
 };
 
+const MIN_SECRET_LENGTH = 32;
+
+export const authSecretOf = (env: unknown): string => {
+  const value = read(env, 'BETTER_AUTH_SECRET');
+  if (value === undefined || value === '') throw new ConfigError('BETTER_AUTH_SECRET', 'missing');
+  if (typeof value !== 'string' || value.length < MIN_SECRET_LENGTH) {
+    throw new ConfigError('BETTER_AUTH_SECRET', 'invalid');
+  }
+  return value;
+};
+
 /** The whole configuration; throws on the first missing or invalid key. */
 export const loadConfig = (env: unknown): Config => ({
   appEnv: appEnvOf(env),
   databaseUrl: databaseUrlOf(env),
+  authSecret: authSecretOf(env),
 });

@@ -22,6 +22,8 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
+    "@noble/hashes": "^2.4.0",
+    "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "pg": "^8.23.1",
