@@ -8,6 +8,7 @@ import type {
   GoogleClaims,
   GoogleIdTokenVerifier,
 } from '../../src/modules/identity';
+import type { Clock } from '../../src/shared/time';
 import { testDatabaseUrl } from './database-url';
 
 /**
@@ -95,10 +96,10 @@ type CallOptions = {
 };
 
 export const customerClient = (
-  deps: { email: FakeEmail; google: FakeGoogle },
+  deps: { email: FakeEmail; google: FakeGoogle; clock?: Clock },
   envOverrides: Record<string, string> = {},
 ) => {
-  const app = buildApp({ email: deps.email, google: deps.google.verify });
+  const app = buildApp({ email: deps.email, google: deps.google.verify, clock: deps.clock });
   const env = { ...baseEnv, ...envOverrides };
 
   const call = async (method: string, path: string, options: CallOptions = {}) => {

@@ -58,7 +58,9 @@
                   "REFERRAL_CODE_INVALID",
                   "REFERRAL_CODE_LOCKED",
                   "PROFILE_INCOMPLETE",
-                  "INVITE_INVALID"
+                  "INVITE_INVALID",
+                  "STORE_CLOSED",
+                  "ITEM_UNAVAILABLE"
                 ]
               },
               "message": {
@@ -617,6 +619,80 @@
           }
         },
         "additionalProperties": false
+      },
+      "Quote": {
+        "type": "object",
+        "properties": {
+          "fulfilmentType": {
+            "type": "string",
+            "enum": ["pickup", "delivery"],
+            "description": "Pickup at the kitchen, or delivery by our riders."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menuItemId": { "type": "string", "format": "uuid" },
+                "name": { "type": "string" },
+                "unitPriceKobo": { "type": "integer" },
+                "quantity": { "type": "integer" },
+                "lineTotalKobo": { "type": "integer" },
+                "needsPack": { "type": "boolean" }
+              },
+              "required": [
+                "menuItemId",
+                "name",
+                "unitPriceKobo",
+                "quantity",
+                "lineTotalKobo",
+                "needsPack"
+              ]
+            }
+          },
+          "subtotalKobo": { "type": "integer" },
+          "packCount": { "type": "integer" },
+          "packUnitFeeKobo": { "type": "integer" },
+          "packFeeKobo": { "type": "integer" },
+          "deliveryFeeKobo": { "type": "integer" },
+          "discountKobo": { "type": "integer" },
+          "totalKobo": { "type": "integer" }
+        },
+        "required": [
+          "fulfilmentType",
+          "lines",
+          "subtotalKobo",
+          "packCount",
+          "packUnitFeeKobo",
+          "packFeeKobo",
+          "deliveryFeeKobo",
+          "discountKobo",
+          "totalKobo"
+        ]
+      },
+      "QuoteRequest": {
+        "type": "object",
+        "properties": {
+          "fulfilmentType": {
+            "type": "string",
+            "enum": ["pickup", "delivery"],
+            "description": "Pickup at the kitchen, or delivery by our riders."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menuItemId": { "type": "string", "format": "uuid" },
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+              },
+              "required": ["menuItemId", "quantity"]
+            },
+            "minItems": 1,
+            "maxItems": 30
+          }
+        },
+        "required": ["fulfilmentType", "items"]
       }
     },
     "parameters": {}
@@ -2094,6 +2170,55 @@
           },
           "422": {
             "description": "VALIDATION_ERROR, INVALID_PHONE or REFERRAL_CODE_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checkout/quote": {
+      "post": {
+        "tags": ["Checkout"],
+        "summary": "Price a bag (public): items, packs, delivery fee and total, all from the server",
+        "description": "Any price, fee or total in the request is ignored. Sold-out, archived or unknown items, a paused store and a closed store are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/QuoteRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The price.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Quote" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
