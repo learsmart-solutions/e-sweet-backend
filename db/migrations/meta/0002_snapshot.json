@@ -1,5 +1,5 @@
 {
-  "id": "3fd0d957-dbd7-4a02-8606-d7ede98dc8d2",
+  "id": "81c5abc6-2790-4eb7-a142-808cd9d785ca",
   "prevId": "9c0426b7-803a-4d45-a94e-c453cbe35b79",
   "version": "7",
   "dialect": "postgresql",
@@ -392,7 +392,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
+          "onDelete": "restrict",
           "onUpdate": "no action"
         },
         "staff_invites_accepted_user_id_staff_users_id_fk": {
@@ -405,7 +405,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -428,6 +428,18 @@
         "staff_invites_email_lower_check": {
           "name": "staff_invites_email_lower_check",
           "value": "\"staff_invites\".\"email\" = lower(\"staff_invites\".\"email\")"
+        },
+        "staff_invites_expiry_check": {
+          "name": "staff_invites_expiry_check",
+          "value": "\"staff_invites\".\"expires_at\" > \"staff_invites\".\"created_at\""
+        },
+        "staff_invites_accepted_pair_check": {
+          "name": "staff_invites_accepted_pair_check",
+          "value": "(\"staff_invites\".\"accepted_at\" is null) = (\"staff_invites\".\"accepted_user_id\" is null)"
+        },
+        "staff_invites_accept_or_revoke_check": {
+          "name": "staff_invites_accept_or_revoke_check",
+          "value": "\"staff_invites\".\"accepted_at\" is null or \"staff_invites\".\"revoked_at\" is null"
         }
       },
       "isRLSEnabled": false

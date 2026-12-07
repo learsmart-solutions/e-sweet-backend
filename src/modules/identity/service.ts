@@ -9,17 +9,17 @@ import { createStaffAuth } from './auth';
 import { hashPassword } from './password';
 import {
   SIGN_IN_LIMITS,
-  claimInvite,
   countSignInAttempt,
   deleteExpiredSignInWindows,
   deleteSession,
   findUsableInvite,
+  lockUsableInvite,
+  markInviteAccepted,
   forgiveSignIn,
   insertInvite,
   insertStaffWithPassword,
   revokeOpenInvite,
   sessionActivity,
-  setInviteUser,
   staffEmailExists,
   touchSession,
 } from './repo';
@@ -219,9 +219,9 @@ export const createInvite = async (
 /**
  * Accepting an invite creates the staff member with the invited role and the chosen password. Any
  * token that is unknown, used, revoked or expired is INVITE_INVALID (no hint which). The token is
- * checked before the password is hashed, so a bad token costs no hash CPU; the claim itself is a
- * conditional update inside the transaction, so a token works exactly once. If the email became
- * staff meanwhile it is EMAIL_TAKEN and the invite stays usable (the claim rolls back). Accepting
+ * checked before the password is hashed, so a bad token costs no hash CPU; inside the transaction
+ * the invite row is locked and checked again, so a token works exactly once. If the email became
+ * staff meanwhile it is EMAIL_TAKEN and the invite stays usable (the transaction rolls back). Accepting
  * doesn't sign in. name and password must already be validated (AcceptInviteBody).
  */
 export const acceptInvite = async (
@@ -235,7 +235,7 @@ export const acceptInvite = async (
   return withTx(
     db,
     async (tx) => {
-      const invite = await claimInvite(tx, tokenHash);
+      const invite = await lockUsableInvite(tx, tokenHash);
       if (!invite) throw new AppError('INVITE_INVALID');
 
       const { email, role } = invite;
@@ -245,7 +245,7 @@ export const acceptInvite = async (
         role,
         passwordHash,
       });
-      await setInviteUser(tx, invite.id, user.id);
+      await markInviteAccepted(tx, invite.id, user.id);
       await record(tx, {
         actor: { type: 'staff', id: user.id, role },
         action: 'staff_user.created',

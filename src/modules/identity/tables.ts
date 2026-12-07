@@ -123,13 +123,14 @@ export const staffInvites = pgTable(
     email: text('email').notNull(),
     role: text('role').$type<InvitableRole>().notNull(),
     tokenHash: text('token_hash').notNull().unique('staff_invites_token_hash_key'),
+    // RESTRICT: a staff member with invites (sent or accepted) can't be deleted, so history stays.
     invitedBy: uuid('invited_by')
       .notNull()
-      .references(() => staffUsers.id, { onDelete: 'cascade' }),
+      .references(() => staffUsers.id, { onDelete: 'restrict' }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
     acceptedUserId: uuid('accepted_user_id').references(() => staffUsers.id, {
-      onDelete: 'set null',
+      onDelete: 'restrict',
     }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -137,6 +138,15 @@ export const staffInvites = pgTable(
   (table) => [
     check('staff_invites_role_check', sql`${table.role} in (${invitableCheck})`),
     check('staff_invites_email_lower_check', sql`${table.email} = lower(${table.email})`),
+    check('staff_invites_expiry_check', sql`${table.expiresAt} > ${table.createdAt}`),
+    check(
+      'staff_invites_accepted_pair_check',
+      sql`(${table.acceptedAt} is null) = (${table.acceptedUserId} is null)`,
+    ),
+    check(
+      'staff_invites_accept_or_revoke_check',
+      sql`${table.acceptedAt} is null or ${table.revokedAt} is null`,
+    ),
     uniqueIndex('staff_invites_open_email_key')
       .on(table.email)
       .where(sql`${table.acceptedAt} is null and ${table.revokedAt} is null`),

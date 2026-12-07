@@ -174,21 +174,29 @@ export const findUsableInvite = async (
 };
 
 /**
- * Marks the invite accepted if it is still usable, in one conditional update: of two concurrent
- * accepts, the second waits on the row lock, re-checks accepted_at and gets nothing.
+ * Locks the invite if it is still usable. Of two concurrent accepts, the second waits on the row
+ * lock, then re-checks the conditions against the committed row and gets nothing.
  */
-export const claimInvite = async (tx: Tx, tokenHash: string): Promise<OpenInvite | undefined> => {
+export const lockUsableInvite = async (
+  tx: Tx,
+  tokenHash: string,
+): Promise<OpenInvite | undefined> => {
   const rows = await tx
-    .update(staffInvites)
-    .set({ acceptedAt: sql`now()` })
+    .select(inviteColumns)
+    .from(staffInvites)
     .where(usable(tokenHash))
-    .returning(inviteColumns);
+    .for('update');
   return rows[0];
 };
 
-export const setInviteUser = async (tx: Tx, inviteId: string, userId: string): Promise<void> => {
+/** accepted_at and accepted_user_id are set together (staff_invites_accepted_pair_check). */
+export const markInviteAccepted = async (
+  tx: Tx,
+  inviteId: string,
+  userId: string,
+): Promise<void> => {
   await tx
     .update(staffInvites)
-    .set({ acceptedUserId: userId })
+    .set({ acceptedAt: sql`now()`, acceptedUserId: userId })
     .where(eq(staffInvites.id, inviteId));
 };
