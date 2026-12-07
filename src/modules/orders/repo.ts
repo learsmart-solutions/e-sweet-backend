@@ -1,0 +1,203 @@
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import type { Executor, Tx } from '../../shared/tx';
+import {
+  idempotencyKeys,
+  orderDayNumbers,
+  orderEvents,
+  orderFeed,
+  orderItems,
+  orders,
+  type OrderStatus,
+} from './tables';
+
+export type OrderRow = typeof orders.$inferSelect;
+export type NewOrderRow = Omit<typeof orders.$inferInsert, 'id' | 'code' | 'status'>;
+export type OrderItemRow = typeof orderItems.$inferSelect;
+export type OrderEventRow = typeof orderEvents.$inferSelect;
+export type NewOrderEvent = Omit<typeof orderEvents.$inferInsert, 'id' | 'at'>;
+
+/** The key a customer used before, or undefined. */
+export const findCustomerKey = async (
+  db: Executor,
+  userId: string,
+  key: string,
+): Promise<{ requestHash: string; orderId: string } | undefined> =>
+  (
+    await db
+      .select({ requestHash: idempotencyKeys.requestHash, orderId: idempotencyKeys.orderId })
+      .from(idempotencyKeys)
+      .where(and(eq(idempotencyKeys.userId, userId), eq(idempotencyKeys.key, key)))
+      .limit(1)
+  )[0];
+
+/**
+ * Records a customer's key for the order. False when the key is already taken: if another
+ * request holding the same key is still open, this waits for it to commit, then returns false.
+ */
+export const claimCustomerKey = async (
+  tx: Tx,
+  row: { userId: string; key: string; requestHash: string; orderId: string },
+): Promise<boolean> =>
+  (
+    await tx
+      .insert(idempotencyKeys)
+      .values({ ...row, endpoint: 'create_web_order' })
+      .onConflictDoNothing({
+        target: [idempotencyKeys.userId, idempotencyKeys.key],
+        where: sql`${idempotencyKeys.userId} is not null`,
+      })
+      .returning({ id: idempotencyKeys.id })
+  ).length === 1;
+
+/** Inserts the order with this code; undefined if the code is already used. */
+export const insertOrder = async (
+  tx: Tx,
+  code: string,
+  values: NewOrderRow,
+): Promise<OrderRow | undefined> =>
+  (
+    await tx
+      .insert(orders)
+      .values({ ...values, code })
+      .onConflictDoNothing({ target: orders.code })
+      .returning()
+  )[0];
+
+export const insertOrderItems = async (tx: Tx, rows: (typeof orderItems.$inferInsert)[]) => {
+  await tx.insert(orderItems).values(rows);
+};
+
+export const insertOrderEvent = async (tx: Tx, event: NewOrderEvent) => {
+  await tx.insert(orderEvents).values(event);
+};
+
+/** Tells kitchen boards something changed. */
+export const bumpOrderFeed = async (tx: Tx) => {
+  await tx
+    .update(orderFeed)
+    .set({ version: sql`${orderFeed.version} + 1` })
+    .where(eq(orderFeed.id, 1));
+};
+
+export const findOrder = async (db: Executor, id: string): Promise<OrderRow | undefined> =>
+  (await db.select().from(orders).where(eq(orders.id, id)).limit(1))[0];
+
+/** Each status's own timestamp column. */
+const STAMP = {
+  received: 'receivedAt',
+  preparing: 'acceptedAt',
+  ready: 'readyAt',
+  out_for_delivery: 'outForDeliveryAt',
+  completed: 'completedAt',
+  cancelled: 'cancelledAt',
+  rejected: 'rejectedAt',
+  expired: 'expiredAt',
+} as const satisfies Partial<Record<OrderStatus, keyof OrderRow>>;
+export type StampedStatus = keyof typeof STAMP;
+
+/**
+ * Moves the order only if it is still in `from` (a conditional update), stamping the new
+ * status's timestamp. False when the order is no longer in `from`.
+ */
+export const moveOrderStatus = async (
+  tx: Tx,
+  id: string,
+  from: OrderStatus,
+  to: StampedStatus,
+  closeReason: string | null,
+): Promise<boolean> =>
+  (
+    await tx
+      .update(orders)
+      .set({
+        status: to,
+        [STAMP[to]]: sql`now()`,
+        ...(closeReason === null ? {} : { closeReason }),
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(orders.id, id), eq(orders.status, from)))
+      .returning({ id: orders.id })
+  ).length === 1;
+
+/**
+ * Gives the order the next call-out number for today in Lagos (1 for the day's first). The day's
+ * counter row is locked until the transaction ends, so numbers are never shared.
+ */
+export const assignDailyNumber = async (tx: Tx, orderId: string): Promise<number> => {
+  const result = await tx.execute<{ daily_number: number }>(sql`
+    with next as (
+      insert into ${orderDayNumbers} (day, last_number)
+      values ((now() at time zone 'Africa/Lagos')::date, 1)
+      on conflict (day) do update set last_number = ${orderDayNumbers}.last_number + 1
+      returning day, last_number
+    )
+    update ${orders} set kitchen_day = next.day, daily_number = next.last_number
+      from next where ${orders}.id = ${orderId}
+    returning ${orders}.daily_number`);
+  const number = result.rows[0]?.daily_number;
+  if (number === undefined) throw new Error('assignDailyNumber: order not found');
+  return number;
+};
+
+export const findCustomerOrderByCode = async (
+  db: Executor,
+  userId: string,
+  code: string,
+): Promise<OrderRow | undefined> =>
+  (
+    await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.code, code), eq(orders.userId, userId)))
+      .limit(1)
+  )[0];
+
+export const listOrderItems = (db: Executor, orderId: string): Promise<OrderItemRow[]> =>
+  db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, orderId))
+    .orderBy(asc(orderItems.position));
+
+export const listOrderEvents = (db: Executor, orderId: string): Promise<OrderEventRow[]> =>
+  db
+    .select()
+    .from(orderEvents)
+    .where(eq(orderEvents.orderId, orderId))
+    .orderBy(asc(orderEvents.id));
+
+export type OrderSummaryRow = Pick<
+  OrderRow,
+  'code' | 'status' | 'fulfilmentType' | 'createdAt' | 'totalKobo' | 'dailyNumber'
+> & { itemCount: number };
+
+/** The customer's most recent orders, newest first, with how many portions each holds. */
+export const listCustomerOrderRows = (
+  db: Executor,
+  userId: string,
+  limit: number,
+): Promise<OrderSummaryRow[]> =>
+  db
+    .select({
+      code: orders.code,
+      status: orders.status,
+      fulfilmentType: orders.fulfilmentType,
+      createdAt: orders.createdAt,
+      totalKobo: orders.totalKobo,
+      dailyNumber: orders.dailyNumber,
+      itemCount: sql<number>`(select coalesce(sum(${orderItems.quantity}), 0)::int
+        from ${orderItems} where ${orderItems.orderId} = ${orders.id})`,
+    })
+    .from(orders)
+    .where(eq(orders.userId, userId))
+    .orderBy(desc(orders.createdAt), desc(orders.code))
+    .limit(limit);
+
+/** Deletes keys older than the retention; returns how many. */
+export const deleteKeysOlderThan = async (db: Executor, hours: number): Promise<number> =>
+  (
+    await db
+      .delete(idempotencyKeys)
+      .where(sql`${idempotencyKeys.createdAt} < now() - make_interval(hours => ${hours})`)
+      .returning({ id: idempotencyKeys.id })
+  ).length;

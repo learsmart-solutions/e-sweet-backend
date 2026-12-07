@@ -1,0 +1,302 @@
+import { quote } from '../checkout';
+import { normaliseNigerianPhone, type Customer } from '../identity';
+import { AppError } from '../../shared/errors';
+import type { Clock } from '../../shared/time';
+import { withTx, type Executor, type Tx } from '../../shared/tx';
+import {
+  assignDailyNumber,
+  bumpOrderFeed,
+  claimCustomerKey,
+  deleteKeysOlderThan,
+  findCustomerKey,
+  findCustomerOrderByCode,
+  findOrder,
+  insertOrder,
+  insertOrderEvent,
+  insertOrderItems,
+  listCustomerOrderRows,
+  listOrderEvents,
+  listOrderItems,
+  moveOrderStatus,
+  type OrderRow,
+  type StampedStatus,
+} from './repo';
+import type { CreateOrderInput, OrderList, OrderView } from './schemas';
+import type { OrderStatus } from './tables';
+import { canMove, needsReason } from './transitions';
+
+/** Who moved an order: written to order_events. */
+export type OrderActor =
+  | { kind: 'customer'; userId: string }
+  | { kind: 'staff'; staffId: string; role: string }
+  | { kind: 'system' };
+
+/** ES- and six random digits, e.g. ES-048213. */
+export const newOrderCode = (): string => {
+  // 2^32 is not a multiple of 10^6; drawing again above the last full block keeps it uniform.
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  const buffer = new Uint32Array(1);
+  let value: number;
+  do {
+    crypto.getRandomValues(buffer);
+    value = buffer[0]!;
+  } while (value >= limit);
+  return `ES-${String(value % 1_000_000).padStart(6, '0')}`;
+};
+
+/** The value with every object's keys sorted, so equal bodies serialise identically. */
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+    );
+  }
+  return value;
+};
+
+/**
+ * SHA-256 (hex) of the request body in a canonical form: the same body with its keys in another
+ * order gives the same hash.
+ */
+export const requestHash = async (body: unknown): Promise<string> => {
+  const bytes = new TextEncoder().encode(JSON.stringify(canonical(body)));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+const CODE_ATTEMPTS = 5;
+const RECENT_ORDERS = 50;
+
+/** Thrown inside the order transaction when another request already holds the key. */
+class KeyTaken extends Error {}
+
+/** The earlier order for this key, or IDEMPOTENCY_KEY_REUSED when the body differs. */
+const replay = async (
+  db: Executor,
+  found: { requestHash: string; orderId: string },
+  hash: string,
+): Promise<{ order: OrderView; replayed: true }> => {
+  if (found.requestHash !== hash) throw new AppError('IDEMPOTENCY_KEY_REUSED');
+  return { order: await orderView(db, (await findOrder(db, found.orderId))!), replayed: true };
+};
+
+/** Checks the parts of the body the DTO can't: address vs fulfilment, and the phone. */
+const contactFor = (customer: Customer, input: CreateOrderInput) => {
+  if ((input.fulfilmentType === 'delivery') !== (input.address !== undefined)) {
+    throw new AppError('VALIDATION_ERROR', {
+      field: 'address',
+      message:
+        input.fulfilmentType === 'delivery'
+          ? 'Add a delivery address.'
+          : 'A pickup order has no delivery address.',
+    });
+  }
+  const phone = input.phone === undefined ? customer.phone : normaliseNigerianPhone(input.phone);
+  if (input.phone !== undefined && phone === null) {
+    throw new AppError('INVALID_PHONE', { field: 'phone' });
+  }
+  // requireCompleteProfile ran first; this only guards against a profile changed since.
+  if (!customer.firstName || !customer.lastName || !phone) {
+    throw new AppError('PROFILE_INCOMPLETE');
+  }
+  return { name: `${customer.firstName} ${customer.lastName}`, phone };
+};
+
+/**
+ * Places a web order for a signed-in customer with a complete profile. Same key and body as an
+ * earlier call: that order again (replayed: true). Same key, other body: IDEMPOTENCY_KEY_REUSED.
+ * Otherwise prices the bag on the server, copies names, prices, fees and the address onto the
+ * order, and writes it in awaiting_payment with its first order_events row, in one transaction.
+ */
+export const createWebOrder = async (
+  db: Executor,
+  clock: Clock,
+  customer: Customer,
+  idempotencyKey: string,
+  input: CreateOrderInput,
+): Promise<{ order: OrderView; replayed: boolean }> => {
+  // The parsed body: fields the API ignores (such as a client's totals) don't change the hash.
+  const hash = await requestHash(input);
+  const earlier = await findCustomerKey(db, customer.id, idempotencyKey);
+  if (earlier) return replay(db, earlier, hash);
+
+  const contact = contactFor(customer, input);
+  try {
+    const order = await withTx(db, async (tx) => {
+      const priced = await quote(tx, clock, input);
+      const values = {
+        userId: customer.id,
+        source: 'web' as const,
+        fulfilmentType: input.fulfilmentType,
+        customerName: contact.name,
+        customerPhone: contact.phone,
+        deliveryStreet: input.address?.street ?? null,
+        deliveryArea: input.address?.area ?? null,
+        deliveryState: input.address?.state ?? null,
+        deliveryDirections: input.address?.directions || null,
+        kitchenNote: input.kitchenNote || null,
+        subtotalKobo: priced.subtotalKobo,
+        packCount: priced.packCount,
+        packUnitFeeKobo: priced.packUnitFeeKobo,
+        packFeeKobo: priced.packFeeKobo,
+        deliveryFeeKobo: priced.deliveryFeeKobo,
+        discountKobo: priced.discountKobo,
+        totalKobo: priced.totalKobo,
+      };
+      let row: OrderRow | undefined;
+      for (let attempt = 0; !row && attempt < CODE_ATTEMPTS; attempt++) {
+        row = await insertOrder(tx, newOrderCode(), values);
+      }
+      if (!row) throw new Error('No free order code after several tries.');
+
+      await insertOrderItems(
+        tx,
+        priced.lines.map((line, position) => ({
+          orderId: row.id,
+          menuItemId: line.menuItemId,
+          position,
+          name: line.name,
+          unitPriceKobo: line.unitPriceKobo,
+          quantity: line.quantity,
+          needsPack: line.needsPack,
+        })),
+      );
+      await insertOrderEvent(tx, {
+        orderId: row.id,
+        fromStatus: null,
+        toStatus: 'awaiting_payment',
+        actorKind: 'customer',
+      });
+      // Last, so a request racing with the same key waits here for this one to commit.
+      const claimed = await claimCustomerKey(tx, {
+        userId: customer.id,
+        key: idempotencyKey,
+        requestHash: hash,
+        orderId: row.id,
+      });
+      if (!claimed) throw new KeyTaken();
+      return row;
+    });
+    return { order: await orderView(db, order), replayed: false };
+  } catch (error) {
+    if (!(error instanceof KeyTaken)) throw error;
+    // Another request with this key committed first; ours rolled back. Answer as a retry.
+    return replay(db, (await findCustomerKey(db, customer.id, idempotencyKey))!, hash);
+  }
+};
+
+/**
+ * The only way an order's status changes. A conditional update (WHERE status = the current one)
+ * plus the stage timestamp, an order_events row and the order feed version, all in the caller's
+ * transaction. INVALID_STATE_TRANSITION for a move not in the table, or when another request moved
+ * the order first; VALIDATION_ERROR (field reason) when a cancel or reject has no reason.
+ */
+export const transition = async (
+  tx: Tx,
+  orderId: string,
+  to: OrderStatus,
+  actor: OrderActor,
+  options: { reason?: string } = {},
+): Promise<{ from: OrderStatus; to: OrderStatus }> => {
+  const reason = options.reason?.trim() || null;
+  if (needsReason(to) && reason === null) {
+    throw new AppError('VALIDATION_ERROR', { field: 'reason', message: 'Give a reason.' });
+  }
+  const order = await findOrder(tx, orderId);
+  if (!order) throw new AppError('NOT_FOUND');
+  const from = order.status;
+  // awaiting_payment is never a target, so every allowed move lands on a stamped status.
+  if (!canMove(from, to, order.fulfilmentType) || to === 'awaiting_payment') {
+    throw new AppError('INVALID_STATE_TRANSITION');
+  }
+  const moved = await moveOrderStatus(tx, orderId, from, to as StampedStatus, reason);
+  if (!moved) throw new AppError('INVALID_STATE_TRANSITION');
+  // Paid: the order reaches the kitchen and gets the number they will call out.
+  if (to === 'received') await assignDailyNumber(tx, orderId);
+
+  await insertOrderEvent(tx, {
+    orderId,
+    fromStatus: from,
+    toStatus: to,
+    actorKind: actor.kind,
+    actorId: actor.kind === 'staff' ? actor.staffId : null,
+    actorRole: actor.kind === 'staff' ? actor.role : null,
+    reason,
+  });
+  await bumpOrderFeed(tx);
+  return { from, to };
+};
+
+const orderView = async (db: Executor, row: OrderRow): Promise<OrderView> => {
+  const items = await listOrderItems(db, row.id);
+  const events = await listOrderEvents(db, row.id);
+  return {
+    code: row.code,
+    callNumber: row.dailyNumber,
+    status: row.status,
+    fulfilmentType: row.fulfilmentType,
+    scheduledFor: row.scheduledFor?.toISOString() ?? null,
+    placedAt: row.createdAt.toISOString(),
+    customerName: row.customerName ?? '',
+    phone: row.customerPhone ?? '',
+    address:
+      row.fulfilmentType === 'delivery' && row.deliveryStreet
+        ? {
+            street: row.deliveryStreet,
+            area: row.deliveryArea ?? '',
+            state: row.deliveryState ?? '',
+            directions: row.deliveryDirections,
+          }
+        : null,
+    kitchenNote: row.kitchenNote,
+    items: items.map((item) => ({
+      menuItemId: item.menuItemId,
+      name: item.name,
+      unitPriceKobo: item.unitPriceKobo,
+      quantity: item.quantity,
+      lineTotalKobo: item.unitPriceKobo * item.quantity,
+    })),
+    subtotalKobo: row.subtotalKobo,
+    packCount: row.packCount,
+    packUnitFeeKobo: row.packUnitFeeKobo,
+    packFeeKobo: row.packFeeKobo,
+    deliveryFeeKobo: row.deliveryFeeKobo,
+    discountKobo: row.discountKobo,
+    totalKobo: row.totalKobo,
+    history: events.map((event) => ({ status: event.toStatus, at: event.at.toISOString() })),
+  };
+};
+
+/** The customer's own order; NOT_FOUND for anyone else's, so codes can't be probed. */
+export const getCustomerOrder = async (
+  db: Executor,
+  customerId: string,
+  code: string,
+): Promise<OrderView> => {
+  const row = await findCustomerOrderByCode(db, customerId, code);
+  if (!row) throw new AppError('NOT_FOUND');
+  return orderView(db, row);
+};
+
+/** The customer's 50 most recent orders, newest first. */
+export const listCustomerOrders = async (db: Executor, customerId: string): Promise<OrderList> => ({
+  orders: (await listCustomerOrderRows(db, customerId, RECENT_ORDERS)).map((row) => ({
+    code: row.code,
+    callNumber: row.dailyNumber,
+    status: row.status,
+    fulfilmentType: row.fulfilmentType,
+    placedAt: row.createdAt.toISOString(),
+    itemCount: row.itemCount,
+    totalKobo: row.totalKobo,
+  })),
+});
+
+/** How long a retry with the same Idempotency-Key returns the same order. */
+export const IDEMPOTENCY_KEY_HOURS = 24;
+
+/** Daily job: forgets keys past their 24 hours. Safe to run twice. */
+export const cleanUpIdempotencyKeys = (db: Executor): Promise<number> =>
+  deleteKeysOlderThan(db, IDEMPOTENCY_KEY_HOURS);

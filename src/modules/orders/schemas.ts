@@ -1,0 +1,106 @@
+import { z } from '@hono/zod-openapi';
+import { CartLinesSchema, FulfilmentTypeSchema } from '../checkout';
+import { ORDER_STATUSES } from './tables';
+
+export const OrderStatusSchema = z.enum(ORDER_STATUSES).openapi('OrderStatus');
+
+export const DeliveryAddressSchema = z
+  .object({
+    street: z.string().trim().min(1).max(200),
+    area: z.string().trim().min(1).max(100),
+    state: z.string().trim().min(1).max(50),
+    directions: z.string().trim().max(300).optional(),
+  })
+  .openapi('DeliveryAddress');
+
+/**
+ * A new web order. ASAP only (no scheduled time at launch). The address is required for delivery
+ * and refused for pickup. The phone defaults to the profile's. Prices and totals are never read
+ * from the client.
+ */
+export const CreateOrderBody = z
+  .object({
+    fulfilmentType: FulfilmentTypeSchema,
+    items: CartLinesSchema,
+    address: DeliveryAddressSchema.optional(),
+    phone: z.string().max(20).optional().openapi({
+      description: 'Nigerian number for this order; defaults to the profile phone.',
+    }),
+    kitchenNote: z.string().trim().max(300).optional(),
+  })
+  .openapi('CreateOrderRequest');
+export type CreateOrderInput = z.infer<typeof CreateOrderBody>;
+
+export const IdempotencyKeyHeader = z.object({
+  'idempotency-key': z.uuid().openapi({
+    param: { name: 'idempotency-key', in: 'header', required: true },
+    description:
+      'A new UUID per order the customer means to place; reuse it when retrying the same request.',
+  }),
+});
+
+export const OrderCodeParam = z.object({
+  code: z
+    .string()
+    .regex(/^ES-[0-9]{6}$/)
+    .openapi({ param: { name: 'code', in: 'path' }, example: 'ES-123456' }),
+});
+
+export const OrderItemSchema = z.object({
+  menuItemId: z.uuid(),
+  name: z.string(),
+  unitPriceKobo: z.number().int(),
+  quantity: z.number().int(),
+  lineTotalKobo: z.number().int(),
+});
+
+/** An order as its customer sees it. Amounts are those it was placed with, in kobo. */
+export const OrderSchema = z
+  .object({
+    code: z.string(),
+    callNumber: z.number().int().nullable().openapi({
+      description: 'Called out when the food is ready (1, 2, 3… each day); null until paid.',
+      example: 19,
+    }),
+    status: OrderStatusSchema,
+    fulfilmentType: FulfilmentTypeSchema,
+    scheduledFor: z.iso.datetime().nullable(),
+    placedAt: z.iso.datetime(),
+    customerName: z.string(),
+    phone: z.string(),
+    address: DeliveryAddressSchema.extend({ directions: z.string().nullable() }).nullable(),
+    kitchenNote: z.string().nullable(),
+    items: z.array(OrderItemSchema),
+    subtotalKobo: z.number().int(),
+    packCount: z.number().int(),
+    packUnitFeeKobo: z.number().int(),
+    packFeeKobo: z.number().int(),
+    deliveryFeeKobo: z.number().int(),
+    discountKobo: z.number().int(),
+    totalKobo: z.number().int(),
+    history: z
+      .array(z.object({ status: OrderStatusSchema, at: z.iso.datetime() }))
+      .openapi({ description: 'Every status the order has had, oldest first.' }),
+  })
+  .openapi('Order');
+export type OrderView = z.infer<typeof OrderSchema>;
+
+export const OrderSummarySchema = z
+  .object({
+    code: z.string(),
+    callNumber: z.number().int().nullable().openapi({
+      description: 'Called out when the food is ready (1, 2, 3… each day); null until paid.',
+      example: 19,
+    }),
+    status: OrderStatusSchema,
+    fulfilmentType: FulfilmentTypeSchema,
+    placedAt: z.iso.datetime(),
+    itemCount: z.number().int(),
+    totalKobo: z.number().int(),
+  })
+  .openapi('OrderSummary');
+
+export const OrderListSchema = z
+  .object({ orders: z.array(OrderSummarySchema) })
+  .openapi('OrderList', { description: 'The customer’s 50 most recent orders, newest first.' });
+export type OrderList = z.infer<typeof OrderListSchema>;

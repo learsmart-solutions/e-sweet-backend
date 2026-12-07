@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  date,
   index,
   integer,
   pgTable,
@@ -73,6 +74,9 @@ export const orders = pgTable(
     /** After launch (rider app). */
     assignedRiderId: uuid('assigned_rider_id'),
     closeReason: text('close_reason'),
+    /** The Lagos day the order reached the kitchen, and its number that day (1, 2, 3…): called out. */
+    kitchenDay: date('kitchen_day', { mode: 'string' }),
+    dailyNumber: integer('daily_number'),
     createdAt: at('created_at').notNull().defaultNow(),
     receivedAt: at('received_at'),
     acceptedAt: at('accepted_at'),
@@ -187,6 +191,13 @@ export const orders = pgTable(
       'orders_anonymised_chk',
       sql`${t.anonymisedAt} is null or (${t.userId} is null and ${t.customerName} is null and ${t.customerPhone} is null and ${t.deliveryStreet} is null and ${t.deliveryDirections} is null and ${t.kitchenNote} is null and ${t.couponId} is null)`,
     ),
+    check(
+      'orders_daily_number_chk',
+      sql`(${t.kitchenDay} is null) = (${t.dailyNumber} is null) and (${t.dailyNumber} is null or ${t.dailyNumber} > 0)`,
+    ),
+    uniqueIndex('orders_daily_number_key')
+      .on(t.kitchenDay, t.dailyNumber)
+      .where(sql`${t.dailyNumber} is not null`),
     index('orders_board_idx')
       .on(t.receivedAt)
       .where(sql`${t.status} in ('received','preparing','ready','out_for_delivery')`),
@@ -314,4 +325,17 @@ export const idempotencyKeys = pgTable(
       .where(sql`${t.staffId} is not null`),
     index('idempotency_keys_created_idx').on(t.createdAt),
   ],
+);
+
+/**
+ * The last call-out number given on each Lagos day. Taking a number increments the day's row, so
+ * two orders paid at the same moment get different numbers.
+ */
+export const orderDayNumbers = pgTable(
+  'order_day_numbers',
+  {
+    day: date('day', { mode: 'string' }).primaryKey(),
+    lastNumber: integer('last_number').notNull(),
+  },
+  (t) => [check('order_day_numbers_positive_chk', sql`${t.lastNumber} > 0`)],
 );
