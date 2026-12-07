@@ -275,7 +275,7 @@ describe('accepting an invite', () => {
   it('an expired invite is INVITE_INVALID, creates nobody and stays unaccepted', async () => {
     const { token, invite: inv } = await invited();
     await conn.client.query(
-      `update staff_invites set expires_at = now() - interval '1 second' where id = $1`,
+      `update staff_invites set created_at = now() - interval '48 hours 1 second', expires_at = now() - interval '1 second' where id = $1`,
       [inv.id],
     );
 

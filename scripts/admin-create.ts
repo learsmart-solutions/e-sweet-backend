@@ -1,10 +1,10 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { stdin, stdout } from 'node:process';
+import process, { stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { Client } from 'pg';
 import { createAdmin } from '../src/modules/identity';
 import { AppError } from '../src/shared/errors';
-import { checkDatabaseTarget, describeTarget, readDatabaseTarget } from './db-target';
+import { checkDbTarget, describeTarget, readRawTarget } from '../db/target';
 
 /**
  * Creates an admin (the first one, or another) in the database DATABASE_URL points at, after the
@@ -55,15 +55,21 @@ export const main = async (): Promise<number> => {
     return 1;
   }
 
-  const input = readDatabaseTarget();
   let target;
   try {
-    target = checkDatabaseTarget(input);
+    target = checkDbTarget(readRawTarget());
   } catch (error) {
     stdout.write(`${(error as Error).message}\n`);
     return 1;
   }
-  stdout.write(`${describeTarget('admin:create', target)}\n`);
+  if (target.isProduction && process.env.CONFIRM_PRODUCTION_DB !== 'production') {
+    stdout.write(
+      `Refusing: ${target.host} is the production database (or DATABASE_BRANCH says ` +
+        'production). Set CONFIRM_PRODUCTION_DB=production for this one command if you mean it.\n',
+    );
+    return 1;
+  }
+  stdout.write(`admin:create target: ${describeTarget(target)}\n`);
 
   const email = await ask('Email: ');
   const name = await ask('Name: ');
@@ -76,7 +82,7 @@ export const main = async (): Promise<number> => {
     return 1;
   }
 
-  const client = new Client({ connectionString: input.url });
+  const client = new Client({ connectionString: target.url });
   await client.connect();
   try {
     const { id } = await createAdmin(drizzle(client), { email, name, password });
