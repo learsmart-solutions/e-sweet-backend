@@ -1,8 +1,8 @@
 import { createRoute } from '@hono/zod-openapi';
 import { csrf } from '../../http/csrf';
 import { createRouter, errorResponse, jsonBody } from '../../http/openapi';
-import { requireStaff, staffAuthContext } from '../../http/staffSession';
 import { SESSION_COOKIE } from './auth';
+import { requireStaff, staffAuthContext } from './middleware';
 import { SignInBody, StaffResponse } from './schemas';
 import { signIn, signOut } from './service';
 
@@ -38,24 +38,21 @@ const signOutRoute = createRoute({
   },
 });
 
-// Built inside staffRoutes(): http/staffSession and this module import each other, so nothing
-// from it may be called while the modules are still loading.
-const meRoute = () =>
-  createRoute({
-    method: 'get',
-    path: '/me',
-    tags: ['Staff'],
-    summary: 'The signed-in staff member',
-    security: cookieAuth,
-    middleware: [requireStaff()] as const,
-    responses: {
-      200: {
-        description: 'Signed in.',
-        content: { 'application/json': { schema: StaffResponse } },
-      },
-      401: errorResponse('UNAUTHENTICATED: no session, or it ended (12 h, 1 h idle, signed out).'),
+const meRoute = createRoute({
+  method: 'get',
+  path: '/me',
+  tags: ['Staff'],
+  summary: 'The signed-in staff member',
+  security: cookieAuth,
+  middleware: [requireStaff()] as const,
+  responses: {
+    200: {
+      description: 'Signed in.',
+      content: { 'application/json': { schema: StaffResponse } },
     },
-  });
+    401: errorResponse('UNAUTHENTICATED: no session, or it ended (12 h, 1 h idle, signed out).'),
+  },
+});
 
 /** Staff sign-in and session routes, under /api/staff. */
 export const staffRoutes = () => {
@@ -93,7 +90,7 @@ export const staffRoutes = () => {
     return c.body(null, 204);
   });
 
-  routes.openapi(meRoute(), (c) => c.json({ staff: c.var.staff! }, 200));
+  routes.openapi(meRoute, (c) => c.json({ staff: c.var.staff! }, 200));
 
   return routes;
 };

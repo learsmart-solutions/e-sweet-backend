@@ -4,17 +4,17 @@ import { auditLog } from './tables';
 /** Stored in place of a personal value (name, email, phone, address), at any depth. */
 export const CHANGED = '[changed]';
 
-/** Keys whose values are never stored, wherever they appear in before or after. */
-export const PERSONAL_KEYS: ReadonlySet<string> = new Set([
-  'name',
-  'email',
-  'phone',
-  'address',
-  'street',
-  'directions',
-  'firstName',
-  'lastName',
-]);
+/**
+ * A key is personal when it contains any of these, in any case: email, customerEmail, phoneNumber,
+ * fullName, recipientName, deliveryAddress, STREET... Over-matching (e.g. categoryName) only
+ * hides a value from the audit view, which is the safe way to be wrong.
+ */
+export const PERSONAL_KEY_PARTS = ['name', 'email', 'phone', 'address', 'street', 'directions'];
+
+export const isPersonalKey = (key: string): boolean => {
+  const lower = key.toLowerCase();
+  return PERSONAL_KEY_PARTS.some((part) => lower.includes(part));
+};
 
 export type AuditActor =
   /** A signed-in staff member, with the role they had when they acted. */
@@ -33,13 +33,13 @@ export type AuditEntry = {
 };
 
 /** Replaces personal values (a present, non-null value under a personal key) at any depth. */
-const redact = (value: unknown): unknown => {
+export const redact = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(redact);
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, inner]) => [
       key,
-      PERSONAL_KEYS.has(key) && inner !== null && inner !== undefined ? CHANGED : redact(inner),
+      isPersonalKey(key) && inner !== null && inner !== undefined ? CHANGED : redact(inner),
     ]),
   );
 };

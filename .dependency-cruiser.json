@@ -26,6 +26,13 @@
       "severity": "error",
       "from": { "path": "^src/shared/" },
       "to": { "path": "^src/(modules|http|adapters|jobs)/" }
+    },
+    {
+      "name": "no-circular",
+      "comment": "No import cycles, type-only imports included: a cycle forces lazy workarounds and breaks module load order.",
+      "severity": "error",
+      "from": {},
+      "to": { "circular": true }
     }
   ],
   "options": {

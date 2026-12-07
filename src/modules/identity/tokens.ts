@@ -6,7 +6,33 @@ export const hashToken = async (token: string): Promise<string> =>
   hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
 
 /**
- * Hex HMAC-SHA-256 of a low-entropy value (an email, an IP) under the auth secret, for keys that
+ * A hex key for one purpose (e.g. 'sign-in-counters'), derived from the auth secret with
+ * HKDF-SHA-256, so features never use BETTER_AUTH_SECRET itself and one key can't stand in for
+ * another.
+ */
+export const deriveSecret = async (secret: string, purpose: string): Promise<string> => {
+  const base = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    'HKDF',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new TextEncoder().encode('esweet-backend'),
+      info: new TextEncoder().encode(`esweet:${purpose}`),
+    },
+    base,
+    256,
+  );
+  return hex(bits);
+};
+
+/**
+ * Hex HMAC-SHA-256 of a low-entropy value (an email, an IP) under a derived key, for keys that
  * must not be reversible by guessing, such as the sign-in counters.
  */
 export const keyedHash = async (secret: string, value: string): Promise<string> => {

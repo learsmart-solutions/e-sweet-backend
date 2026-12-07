@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Staff } from '../modules/identity';
-import { createApp } from './app';
-import { requireRole } from './staffSession';
+import { createApp } from '../../http/app';
+import { requireRole } from './middleware';
+import type { Staff } from './service';
 
 // requireRole alone, with c.var.staff set by a stand-in for requireStaff. The session lookup
 // itself is covered by the integration tests.

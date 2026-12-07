@@ -1,5 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src';
+import { DAILY_CRON, runScheduled } from '../../src/jobs/scheduled';
+import { cleanUpSignInCounters } from '../../src/modules/identity';
+import { testDatabaseUrl } from './database-url';
 import { connect, type Connection } from './harness';
 import {
   ORIGIN,
@@ -202,6 +205,21 @@ describe('staff sign-in', () => {
     expect(rows[0]!.seconds).toBeGreaterThan(110);
   });
 
+  it("serves none of Better Auth's own endpoints, so there is no way to sign up", async () => {
+    for (const path of [
+      '/staff/auth/sign-up/email',
+      '/auth/sign-up/email',
+      '/staff/auth/get-session',
+    ]) {
+      const res = await client.call('POST', path, {
+        body: { email: 'new@esweet.test', password: PASSWORD, name: 'New' },
+      });
+      expect(res.status).toBe(404);
+    }
+    const { rows } = await conn.client.query('select 1 from staff_users');
+    expect(rows).toHaveLength(0);
+  });
+
   it('responses are never cached', async () => {
     const admin = await makeAdmin(conn.db);
     const res = await client.signIn(admin.email, PASSWORD);
@@ -288,6 +306,43 @@ describe('sign-in rate limit (counted in Postgres)', () => {
     expect((await client.signIn(admin.email, PASSWORD, { ip: '198.51.100.21' })).status).toBe(200);
   });
 
+  it('counts IPv6 per /64: addresses in one /64 share a counter, the next /64 does not', async () => {
+    const admin = await makeAdmin(conn.db);
+    for (let i = 1; i <= 20; i++) {
+      const res = await client.signIn(`guess-${i}@esweet.test`, 'Wrong#Password1', {
+        ip: `2001:db8:5:6::${i.toString(16)}`,
+      });
+      expect(res.status).toBe(401);
+    }
+
+    expect(
+      (await client.signIn(admin.email, PASSWORD, { ip: '2001:db8:5:6:ffff::1' })).status,
+    ).toBe(429);
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '2001:db8:5:7::1' })).status).toBe(
+      200,
+    );
+  });
+
+  it('logs failed and rate-limited sign-ins without the email or IP', async () => {
+    const admin = await makeAdmin(conn.db);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await wrongTimes(admin.email, 10, '198.51.100.40');
+      expect((await client.signIn(admin.email, PASSWORD, { ip: '198.51.100.40' })).status).toBe(
+        429,
+      );
+
+      const lines = warn.mock.calls.map((call) => String(call[0]));
+      const events = lines.map((line) => (JSON.parse(line) as { event: string }).event);
+      expect(events.filter((e) => e === 'staff_sign_in_failed')).toHaveLength(10);
+      expect(events.filter((e) => e === 'staff_sign_in_rate_limited')).toHaveLength(1);
+      expect(lines.join(' ')).not.toContain(admin.email);
+      expect(lines.join(' ')).not.toContain('198.51.100');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('the window ends: 15 minutes later the email can sign in again', async () => {
     const admin = await makeAdmin(conn.db);
     await wrongTimes(admin.email, 10);
@@ -341,6 +396,34 @@ describe('sign-in rate limit (counted in Postgres)', () => {
       expect(JSON.stringify(row)).not.toContain(admin.email);
       expect(JSON.stringify(row)).not.toContain('198.51.100');
     }
+  });
+});
+
+describe('cleaning up sign-in counters', () => {
+  it('deletes windows that ended and keeps the live ones', async () => {
+    await conn.client.query(`
+      insert into auth_rate_limits (bucket, key, window_started_at, count) values
+        ('staff_sign_in_email', 'old', now() - interval '15 minutes 1 second', 3),
+        ('staff_sign_in_ip', 'older', now() - interval '2 days', 9),
+        ('staff_sign_in_email', 'live', now() - interval '14 minutes', 4)`);
+
+    expect(await cleanUpSignInCounters(conn.db)).toBe(2);
+    const { rows } = await conn.client.query('select key from auth_rate_limits');
+    expect(rows).toEqual([{ key: 'live' }]);
+    expect(await cleanUpSignInCounters(conn.db)).toBe(0);
+  });
+
+  it('runs from the daily cron schedule', async () => {
+    await conn.client.query(`
+      insert into auth_rate_limits (bucket, key, window_started_at, count)
+      values ('staff_sign_in_ip', 'old', now() - interval '1 day', 2)`);
+
+    await runScheduled(DAILY_CRON, {
+      APP_ENV: 'local',
+      HYPERDRIVE: { connectionString: testDatabaseUrl() },
+    });
+
+    expect((await conn.client.query('select 1 from auth_rate_limits')).rows).toHaveLength(0);
   });
 });
 

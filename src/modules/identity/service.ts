@@ -3,12 +3,14 @@ import { isAPIError } from 'better-auth/api';
 import { record } from '../audit';
 import type { Db } from '../../shared/db';
 import { AppError } from '../../shared/errors';
+import { logger } from '../../shared/logger';
 import { withTx } from '../../shared/tx';
 import { createStaffAuth } from './auth';
 import { hashPassword } from './password';
 import {
   SIGN_IN_LIMITS,
   countSignInAttempt,
+  deleteExpiredSignInWindows,
   deleteSession,
   forgiveSignIn,
   insertStaffWithPassword,
@@ -17,7 +19,8 @@ import {
 } from './repo';
 import { emailSchema, passwordSchema } from './schemas';
 import type { StaffRole } from './tables';
-import { keyedHash } from './tokens';
+import { rateLimitNetwork } from './network';
+import { deriveSecret, keyedHash } from './tokens';
 
 export type Staff = { id: string; name: string; email: string; role: StaffRole };
 
@@ -31,10 +34,14 @@ const toStaff = (user: { id: string; name: string; email: string; role?: unknown
   role: user.role as StaffRole,
 });
 
-const counterKeys = async (secret: string, email: string, ip: string) => ({
-  email: await keyedHash(secret, `email:${email}`),
-  ip: await keyedHash(secret, `ip:${ip}`),
-});
+/** HMACs under a key derived for the counters; IPv6 is counted per /64. */
+const counterKeys = async (secret: string, email: string, ip: string) => {
+  const key = await deriveSecret(secret, 'sign-in-counters');
+  return {
+    email: await keyedHash(key, `email:${email}`),
+    ip: await keyedHash(key, `ip:${rateLimitNetwork(ip)}`),
+  };
+};
 
 /**
  * Email and password sign-in. Unknown email and wrong password get the same answer. Every attempt
@@ -48,6 +55,7 @@ export const signIn = async (
   const keys = await counterKeys(ctx.secret, input.email, input.ip);
   const attempts = await countSignInAttempt(ctx.db, keys);
   if (attempts.email > SIGN_IN_LIMITS.email || attempts.ip > SIGN_IN_LIMITS.ip) {
+    logger.warn({ event: 'staff_sign_in_rate_limited', errorCode: 'RATE_LIMITED' });
     throw new AppError('RATE_LIMITED');
   }
 
@@ -64,7 +72,10 @@ export const signIn = async (
     return { staff: toStaff(response.user), setCookies: headers.getSetCookie() };
   } catch (error) {
     // The attempt is already counted; a wrong password just keeps it.
-    if (isAPIError(error) && error.statusCode === 401) throw new AppError('INVALID_CREDENTIALS');
+    if (isAPIError(error) && error.statusCode === 401) {
+      logger.warn({ event: 'staff_sign_in_failed', errorCode: 'INVALID_CREDENTIALS' });
+      throw new AppError('INVALID_CREDENTIALS');
+    }
     throw error;
   }
 };
@@ -93,6 +104,9 @@ export const authenticate = async (ctx: AuthContext, headers: Headers): Promise<
   if (activity.stale) await touchSession(ctx.db, result.session.id);
   return toStaff(result.user);
 };
+
+/** Deletes sign-in counters whose window has ended. Safe to run at any time, or twice. */
+export const cleanUpSignInCounters = (db: Db): Promise<number> => deleteExpiredSignInWindows(db);
 
 export type NewAdmin = { email: string; name: string; password: string };
 

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import app from '../index';
+import { buildApp } from '../index';
 import { SWAGGER_UI_ASSETS, openApiDocument } from './openapi';
+
+const app = buildApp();
 
 const envFor = (appEnv?: string) => (appEnv === undefined ? {} : { APP_ENV: appEnv });
 

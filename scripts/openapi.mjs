@@ -8,7 +8,7 @@ import { runnerImport } from 'vite';
 const { module: appModule } = await runnerImport('./src/index.ts');
 const { module: openapi } = await runnerImport('./src/http/openapi.ts');
 
-const document = openapi.openApiDocument(appModule.default);
+const document = openapi.openApiDocument(appModule.buildApp());
 const json = await format(JSON.stringify(document), { parser: 'json' });
 await writeFile('openapi.json', json);
 

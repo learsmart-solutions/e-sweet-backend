@@ -1,8 +1,16 @@
 import type { Context, MiddlewareHandler } from 'hono';
-import { authenticate, type AuthContext, type StaffRole } from '../modules/identity';
-import { authSecretOf } from '../shared/config';
-import { AppError } from '../shared/errors';
-import type { AppEnv } from './openapi';
+import type { AppEnv } from '../../http/openapi';
+import { authSecretOf } from '../../shared/config';
+import { AppError } from '../../shared/errors';
+import { authenticate, type AuthContext, type Staff } from './service';
+import type { StaffRole } from './tables';
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    /** The signed-in staff member; set by requireStaff, never by the client. */
+    staff?: Staff;
+  }
+}
 
 /** The request's database, the auth secret and our own origin, for identity's auth calls. */
 export const staffAuthContext = async (c: Context<AppEnv>): Promise<AuthContext> => ({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hashToken, keyedHash } from './tokens';
+import { deriveSecret, hashToken, keyedHash } from './tokens';
 
 describe('token hashing', () => {
   it('hashes the known SHA-256 test vector', async () => {
@@ -19,5 +19,15 @@ describe('token hashing', () => {
 
     expect(a).toMatch(/^[0-9a-f]{64}$/);
     expect(a).not.toBe(b);
+  });
+
+  it('deriveSecret gives each purpose its own key, never the secret itself', async () => {
+    const counters = await deriveSecret('the-auth-secret', 'sign-in-counters');
+
+    expect(counters).toMatch(/^[0-9a-f]{64}$/);
+    expect(counters).not.toBe('the-auth-secret');
+    expect(await deriveSecret('the-auth-secret', 'sign-in-counters')).toBe(counters);
+    expect(await deriveSecret('the-auth-secret', 'something-else')).not.toBe(counters);
+    expect(await deriveSecret('another-secret', 'sign-in-counters')).not.toBe(counters);
   });
 });

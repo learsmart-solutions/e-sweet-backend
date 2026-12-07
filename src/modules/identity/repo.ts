@@ -44,6 +44,14 @@ export const forgiveSignIn = async (
      where bucket = ${IP_BUCKET} and key = ${keys.ip}`);
 };
 
+/** Windows that ended are never read again: deleting them caps the table's size. */
+export const deleteExpiredSignInWindows = async (exec: Executor): Promise<number> => {
+  const result = await exec.execute(
+    sql`delete from auth_rate_limits where window_started_at <= now() - ${WINDOW}`,
+  );
+  return result.rowCount ?? 0;
+};
+
 // ---- Idle limit ------------------------------------------------------------------------------
 
 export const IDLE_MINUTES = 60;

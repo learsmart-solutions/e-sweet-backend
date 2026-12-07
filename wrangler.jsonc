@@ -19,6 +19,10 @@
   // Code that must only run in some environments checks it and fails closed.
   "vars": { "APP_ENV": "local" },
 
+  // Daily jobs (src/jobs/scheduled.ts, DAILY_CRON): 02:30 UTC = 03:30 Lagos. Inherited by every
+  // environment.
+  "triggers": { "crons": ["30 2 * * *"] },
+
   // Bindings are not inherited by environments, so each one names its own Hyperdrive config.
   // Each Hyperdrive config points at the Neon branch of the same name (see README).
   "env": {
