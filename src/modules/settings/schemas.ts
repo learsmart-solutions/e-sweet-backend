@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { MAX_KOBO } from '../../shared/money';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** Minutes since midnight for an HH:MM time. */
@@ -61,3 +62,37 @@ export const StoreSchema = z
     },
   });
 export type Store = z.infer<typeof StoreSchema>;
+
+// ---- Admin ----
+
+const FeeKobo = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_KOBO)
+  .openapi({ description: 'Integer kobo: ₦1,000 is 100000.' });
+
+/** What an admin may change. Opening hours are replaced as a whole week. */
+export const StorePatchBody = z
+  .strictObject({
+    orderingPaused: z.boolean().optional(),
+    packUnitFeeKobo: FeeKobo.optional(),
+    deliveryFeeKobo: FeeKobo.optional(),
+    openingHours: OpeningHoursSchema.optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, {
+    message: 'Send at least one field to change.',
+  })
+  .openapi('StorePatch');
+export type StorePatch = z.infer<typeof StorePatchBody>;
+
+export const AdminStoreSettingsSchema = z
+  .object({
+    orderingPaused: z.boolean(),
+    packUnitFeeKobo: z.number().int(),
+    deliveryFeeKobo: z.number().int(),
+    openingHours: OpeningHoursSchema,
+    timezone: z.literal('Africa/Lagos'),
+  })
+  .openapi('AdminStoreSettings');
+export type AdminStoreSettings = z.infer<typeof AdminStoreSettingsSchema>;

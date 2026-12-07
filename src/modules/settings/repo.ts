@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import type { Executor } from '../../shared/tx';
+import type { Executor, Tx } from '../../shared/tx';
 import { CLOSED_ALL_WEEK } from './schemas';
 import { storeSettings } from './tables';
 
@@ -30,3 +30,23 @@ export const putSampleSettingsIfUntouched = async (db: Executor, values: Setting
       ),
     });
 };
+
+/** The settings row, locked until the transaction ends, or undefined if it was never seeded. */
+export const lockStoreSettings = async (tx: Tx): Promise<StoreSettingsRow | undefined> =>
+  (await tx.select().from(storeSettings).where(eq(storeSettings.id, 1)).for('update'))[0];
+
+export type SettingsChanges = Partial<
+  Pick<StoreSettingsRow, 'orderingPaused' | 'packUnitFeeKobo' | 'deliveryFeeKobo' | 'openingHours'>
+>;
+
+export const updateStoreSettingsRow = async (
+  tx: Tx,
+  changes: SettingsChanges,
+): Promise<StoreSettingsRow> =>
+  (
+    await tx
+      .update(storeSettings)
+      .set({ ...changes, updatedAt: sql`now()` })
+      .where(eq(storeSettings.id, 1))
+      .returning()
+  )[0]!;
