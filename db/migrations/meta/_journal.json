@@ -50,6 +50,20 @@
       "when": 1796647621114,
       "tag": "0006_customer_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796654769479,
+      "tag": "0007_orders_and_addresses",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796654775163,
+      "tag": "0008_orders_foreign_keys",
+      "breakpoints": true
     }
   ]
 }

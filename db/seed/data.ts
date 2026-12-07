@@ -75,6 +75,9 @@ const rows: Record<string, Row[]> = {
   ],
 };
 
+// Drinks need no pack, and sides go in the main dish's pack (to be confirmed with the owner).
+const NO_PACK = new Set(['drinks', 'sides']);
+
 export const menuItems: ItemSeed[] = Object.entries(rows).flatMap(([categorySlug, list]) =>
   list.map(([slug, name, description, naira, badge], index) => ({
     slug,
@@ -85,6 +88,7 @@ export const menuItems: ItemSeed[] = Object.entries(rows).flatMap(([categorySlug
     badge: badge ?? null,
     imageUrl: null,
     sortOrder: index + 1,
+    needsPack: !NO_PACK.has(categorySlug),
   })),
 );
 

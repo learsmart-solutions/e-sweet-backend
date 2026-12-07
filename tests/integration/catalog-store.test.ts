@@ -32,6 +32,21 @@ afterAll(async () => {
 });
 
 describe('seed', () => {
+  it('charges no pack for drinks and sides (sides go in the main dish’s pack)', async () => {
+    const { rows } = await conn.client.query(
+      `select c.slug, bool_or(i.needs_pack) as any_pack
+         from menu_items i join categories c on c.id = i.category_id
+        group by c.slug order by c.slug`,
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.slug, r.any_pack]))).toEqual({
+      drinks: false,
+      'grills-protein': true,
+      'rice-dishes': true,
+      sides: false,
+      'soups-swallow': true,
+    });
+  });
+
   it('is safe to run twice and keeps what staff changed', async () => {
     await conn.client.query(
       `update menu_items set sold_out_on = '2099-01-01' where slug = 'jollof-rice'`,

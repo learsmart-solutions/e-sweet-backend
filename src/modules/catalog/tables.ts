@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -37,6 +38,8 @@ export const menuItems = pgTable(
     priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
     badge: text('badge'),
     imageUrl: text('image_url'),
+    // Food goes in a take-away pack (one per unit ordered, at the store's pack fee); drinks don't.
+    needsPack: boolean('needs_pack').notNull().default(true),
     sortOrder: integer('sort_order').notNull().default(0),
     // Sold out for this Lagos calendar day only; it expires by itself at Lagos midnight.
     soldOutOn: date('sold_out_on', { mode: 'string' }),
