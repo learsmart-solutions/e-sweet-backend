@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createApp } from '../../http/app';
-import { requireCompleteProfile } from './customerMiddleware';
-import type { Customer } from './customerService';
+import { createApp } from '../../../http/app';
+import { requireCompleteProfile } from './middleware';
+import type { Customer } from './service';
 
 // requireCompleteProfile alone, with c.var.customer set by a stand-in for requireCustomer. The
 // session lookup itself is covered by the integration tests.

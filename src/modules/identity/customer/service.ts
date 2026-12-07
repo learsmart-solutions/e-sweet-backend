@@ -1,9 +1,9 @@
 import { isAPIError } from 'better-auth/api';
-import type { Db } from '../../shared/db';
-import { AppError, errorFacts } from '../../shared/errors';
-import { logger } from '../../shared/logger';
-import { withTx } from '../../shared/tx';
-import { CODE_MINUTES, CODE_TRIES, createCustomerAuth } from './customerAuth';
+import type { Db } from '../../../shared/db';
+import { AppError, errorFacts } from '../../../shared/errors';
+import { logger } from '../../../shared/logger';
+import { withTx } from '../../../shared/tx';
+import { CODE_MINUTES, CODE_TRIES, createCustomerAuth } from './auth';
 import {
   clearLoginFailures,
   countInWindow,
@@ -25,15 +25,15 @@ import {
   type CustomerRow,
   type ProfileChange,
   type WindowCheck,
-} from './customerRepo';
+} from './repo';
 import type { EmailCodePurpose, EmailSender } from './email';
 import type { GoogleClaims, GoogleIdTokenVerifier } from './google';
-import { rateLimitNetwork } from './network';
-import { hashPassword } from './password';
+import { rateLimitNetwork } from '../common/network';
+import { hashPassword } from '../common/password';
 import { normaliseNigerianPhone } from './phone';
 import { profileStatus, type ProfileRules, type ProfileStatus } from './profile';
 import { newReferralCode, normaliseReferralCode } from './referral';
-import { deriveSecret, keyedHash } from './tokens';
+import { deriveSecret, keyedHash } from '../common/tokens';
 
 /** The signed-in customer, as middleware puts it on the request. */
 export type Customer = {

@@ -2,13 +2,13 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { emailOTP } from 'better-auth/plugins/email-otp';
 import type { GoogleProfile } from 'better-auth/social-providers';
-import type { Db } from '../../shared/db';
-import { logger } from '../../shared/logger';
+import type { Db } from '../../../shared/db';
+import { logger } from '../../../shared/logger';
 import type { GoogleClaims } from './google';
-import { hashPassword, verifyPassword } from './password';
+import { hashPassword, verifyPassword } from '../common/password';
 import { newReferralCode } from './referral';
 import { userAccounts, userSessions, users, userVerifications } from './tables';
-import { keyedHash } from './tokens';
+import { keyedHash } from '../common/tokens';
 
 export const CUSTOMER_SESSION_COOKIE = '__Host-esweet_session';
 export const CUSTOMER_SESSION_DAYS = 30;

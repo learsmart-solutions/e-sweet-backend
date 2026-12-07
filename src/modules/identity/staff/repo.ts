@@ -1,5 +1,5 @@
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
-import type { Executor, Tx } from '../../shared/tx';
+import type { Executor, Tx } from '../../../shared/tx';
 import {
   staffAccounts,
   staffInvites,

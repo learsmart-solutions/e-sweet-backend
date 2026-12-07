@@ -17,7 +17,7 @@ if (!process.argv.includes('generate')) {
 
 export default defineConfig({
   dialect: 'postgresql',
-  schema: './src/modules/*/tables.ts',
+  schema: ['./src/modules/*/tables.ts', './src/modules/*/*/tables.ts'],
   out: './db/migrations',
   dbCredentials: { url: raw.url },
 });

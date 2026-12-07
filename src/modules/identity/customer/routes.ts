@@ -1,9 +1,9 @@
 import { createRoute } from '@hono/zod-openapi';
 import type { Context, MiddlewareHandler } from 'hono';
-import { csrf } from '../../http/csrf';
-import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../http/openapi';
-import { CUSTOMER_SESSION_COOKIE } from './customerAuth';
-import { customerContext, requireCustomer } from './customerMiddleware';
+import { csrf } from '../../../http/csrf';
+import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../../http/openapi';
+import { CUSTOMER_SESSION_COOKIE } from './auth';
+import { customerContext, requireCustomer } from './middleware';
 import {
   AuthResultSchema,
   CodeSentSchema,
@@ -16,7 +16,7 @@ import {
   ResetPasswordBody,
   SignupBody,
   VerifyEmailBody,
-} from './customerSchemas';
+} from './schemas';
 import {
   forgotPassword,
   getCustomerView,
@@ -29,7 +29,7 @@ import {
   updateProfile,
   verifyEmail,
   type RequestFacts,
-} from './customerService';
+} from './service';
 import type { EmailSender } from './email';
 import type { GoogleIdTokenVerifier } from './google';
 

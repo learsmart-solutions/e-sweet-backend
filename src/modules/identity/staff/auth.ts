@@ -1,8 +1,8 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import type { Db } from '../../shared/db';
-import { logger } from '../../shared/logger';
-import { hashPassword, verifyPassword } from './password';
+import type { Db } from '../../../shared/db';
+import { logger } from '../../../shared/logger';
+import { hashPassword, verifyPassword } from '../common/password';
 import { staffAccounts, staffSessions, staffUsers, staffVerifications } from './tables';
 
 export const SESSION_COOKIE = '__Host-esweet_staff_session';

@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
-import type { Executor, Tx } from '../../shared/tx';
+import type { Executor, Tx } from '../../../shared/tx';
 import { userAccounts, users, userVerifications } from './tables';
 
 // ---- Fixed windows (auth_rate_limits): code waits, hourly caps, code tries ---------------------

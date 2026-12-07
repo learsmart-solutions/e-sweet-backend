@@ -1,8 +1,8 @@
 import type { Context, MiddlewareHandler } from 'hono';
-import type { AppEnv } from '../../http/openapi';
-import { authSecretOf, googleClientIdOf, requirePhoneVerifiedOf } from '../../shared/config';
-import { AppError } from '../../shared/errors';
-import { authenticateCustomer, type Customer, type CustomerContext } from './customerService';
+import type { AppEnv } from '../../../http/openapi';
+import { authSecretOf, googleClientIdOf, requirePhoneVerifiedOf } from '../../../shared/config';
+import { AppError } from '../../../shared/errors';
+import { authenticateCustomer, type Customer, type CustomerContext } from './service';
 import { profileStatus } from './profile';
 
 declare module 'hono' {

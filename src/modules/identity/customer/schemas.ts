@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { PROFILE_MISSING, PROFILE_NEXT_STEPS } from './profile';
-import { emailSchema, passwordSchema } from './schemas';
+import { emailSchema, passwordSchema } from '../common/schemas';
 
 const SixDigitCode = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.');
 
