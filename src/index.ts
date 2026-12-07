@@ -1,7 +1,7 @@
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
-import { menuRoutes } from './modules/catalog';
+import { adminMenuRoutes, menuRoutes } from './modules/catalog';
 import { staffRoutes } from './modules/identity';
 import { storeRoutes } from './modules/settings';
 
@@ -12,6 +12,7 @@ export const buildApp = () =>
     api.route('/', menuRoutes());
     api.route('/', storeRoutes());
     api.route('/staff', staffRoutes());
+    api.route('/admin', adminMenuRoutes());
   });
 
 const app = buildApp();

@@ -30,16 +30,28 @@ export type AuditEntry = {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
   requestId?: string;
+  /**
+   * Top-level keys of before and after that the caller knows are not about a person (a menu
+   * item's name, say), stored as they are. Everything else is still redacted, nested keys too.
+   */
+  keep?: readonly string[];
 };
 
-/** Replaces personal values (a present, non-null value under a personal key) at any depth. */
-export const redact = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(redact);
+/**
+ * Replaces personal values (a present, non-null value under a personal key) at any depth. Keys in
+ * keep are left alone, at the top level only.
+ */
+export const redact = (value: unknown, keep: readonly string[] = []): unknown => {
+  if (Array.isArray(value)) return value.map((inner) => redact(inner));
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, inner]) => [
       key,
-      isPersonalKey(key) && inner !== null && inner !== undefined ? CHANGED : redact(inner),
+      keep.includes(key)
+        ? inner
+        : isPersonalKey(key) && inner !== null && inner !== undefined
+          ? CHANGED
+          : redact(inner),
     ]),
   );
 };
@@ -55,8 +67,8 @@ export const record = async (tx: Tx, entry: AuditEntry): Promise<void> => {
     action: entry.action,
     entityType: entry.entity.type,
     entityId: entry.entity.id,
-    before: entry.before ? redact(entry.before) : null,
-    after: entry.after ? redact(entry.after) : null,
+    before: entry.before ? redact(entry.before, entry.keep) : null,
+    after: entry.after ? redact(entry.after, entry.keep) : null,
     requestId: entry.requestId ?? null,
   });
 };
