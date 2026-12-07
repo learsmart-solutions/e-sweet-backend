@@ -5,8 +5,15 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796491299992,
+      "when": 1796559202105,
       "tag": "0000_catalog_and_store_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796559208757,
+      "tag": "0001_store_settings_default_row",
       "breakpoints": true
     }
   ]

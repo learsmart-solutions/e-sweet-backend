@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src';
 import { runSeed } from '../../db/seed';
@@ -50,6 +51,50 @@ describe('seed and store settings', () => {
       'select ordering_paused, delivery_fee_kobo::int as fee from store_settings',
     );
     expect(rows).toEqual([{ ordering_paused: true, fee: 150000 }]);
+  });
+});
+
+describe('a new environment', () => {
+  // Puts the settings row back exactly as the migration leaves it.
+  const asMigrated = async () => {
+    await conn.client.query('truncate store_settings');
+    await conn.client.query(
+      readFileSync('db/migrations/0001_store_settings_default_row.sql', 'utf8'),
+    );
+  };
+
+  it('answers GET /api/store before any seed: paused and closed, not an error', async () => {
+    await asMigrated();
+    const res = await get('/api/store');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      open: false,
+      paused: true,
+      packUnitFeeKobo: 0,
+      deliveryFeeKobo: 0,
+      todayHours: null,
+    });
+  });
+
+  it('gets the sample settings from the seed while the row is untouched', async () => {
+    await asMigrated();
+    await runSeed(conn.db);
+    expect(await (await get('/api/store')).json()).toMatchObject({
+      paused: false,
+      packUnitFeeKobo: 40000,
+    });
+  });
+
+  it('keeps hours staff set even while still paused with no fees', async () => {
+    await asMigrated();
+    await conn.client.query(
+      `update store_settings set opening_hours = opening_hours || '{"mon":{"open":"09:00","close":"17:00"}}'`,
+    );
+    await runSeed(conn.db);
+    const { rows } = await conn.client.query(
+      `select ordering_paused, opening_hours->'mon'->>'open' as mon from store_settings`,
+    );
+    expect(rows).toEqual([{ ordering_paused: true, mon: '09:00' }]);
   });
 });
 
@@ -122,7 +167,7 @@ describe('GET /api/store', () => {
     expect(body).toMatchObject({ open: false, paused: true });
   });
 
-  it('answers 500 INTERNAL_ERROR when settings were never seeded', async () => {
+  it('answers 500 INTERNAL_ERROR when the settings row was deleted', async () => {
     await conn.client.query('truncate store_settings');
     const res = await get('/api/store');
     expect(res.status).toBe(500);

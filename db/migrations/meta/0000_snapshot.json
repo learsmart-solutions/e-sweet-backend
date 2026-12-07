@@ -1,5 +1,5 @@
 {
-  "id": "294a4bfb-1546-411e-81e2-7118d30c64d2",
+  "id": "ec8d1089-710a-4a54-8bf4-f92ad99807ad",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -242,7 +242,7 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "default": true
         },
         "pack_unit_fee_kobo": {
           "name": "pack_unit_fee_kobo",
@@ -263,13 +263,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "timezone": {
-          "name": "timezone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'Africa/Lagos'"
         },
         "updated_at": {
           "name": "updated_at",

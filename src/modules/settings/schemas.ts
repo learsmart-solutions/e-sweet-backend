@@ -26,6 +26,17 @@ export const OpeningHoursSchema = z.object({
 });
 export type OpeningHours = z.infer<typeof OpeningHoursSchema>;
 
+/** What the migration stores in a new environment. Keep in step with that migration's INSERT. */
+export const CLOSED_ALL_WEEK: OpeningHours = {
+  sun: null,
+  mon: null,
+  tue: null,
+  wed: null,
+  thu: null,
+  fri: null,
+  sat: null,
+};
+
 export const StoreSchema = z
   .object({
     open: z.boolean().openapi({

@@ -1,7 +1,7 @@
 import { AppError } from '../../shared/errors';
 import { lagosWeekdayAndMinutes, type Clock } from '../../shared/time';
 import type { Executor } from '../../shared/tx';
-import { getStoreSettings, insertStoreSettingsIfMissing } from './repo';
+import { getStoreSettings, putSampleSettingsIfUntouched } from './repo';
 import { OpeningHoursSchema, timeToMinutes, type OpeningHours, type Store } from './schemas';
 
 /** Open from the opening minute (inclusive) to the closing minute (exclusive). */
@@ -15,7 +15,7 @@ export const isWithinHours = (hours: OpeningHours, instant: Date): boolean => {
 
 export const getStore = async (db: Executor, clock: Clock): Promise<Store> => {
   const row = await getStoreSettings(db);
-  // Not seeded or deleted: a setup error, not something the client can fix.
+  // The migration creates the row, so it is missing only if someone deleted it: a setup error.
   if (!row) throw new AppError('INTERNAL_ERROR');
   const hours = OpeningHoursSchema.parse(row.openingHours);
   const now = clock.now();
@@ -29,7 +29,10 @@ export const getStore = async (db: Executor, clock: Clock): Promise<Store> => {
   };
 };
 
-/** Creates the single settings row if missing; never overwrites it. Used by db/seed only. */
+/**
+ * Puts sample settings on a new environment (row missing or still at the migration's closed
+ * defaults); never overwrites settings staff have changed. Used by db/seed only.
+ */
 export const seedStoreSettings = async (
   db: Executor,
   data: {
@@ -38,10 +41,9 @@ export const seedStoreSettings = async (
     openingHours: OpeningHours;
   },
 ): Promise<void> => {
-  await insertStoreSettingsIfMissing(db, {
+  await putSampleSettingsIfUntouched(db, {
     ...data,
     openingHours: OpeningHoursSchema.parse(data.openingHours),
     orderingPaused: false,
-    timezone: 'Africa/Lagos',
   });
 };

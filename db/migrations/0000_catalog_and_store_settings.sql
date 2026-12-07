@@ -28,11 +28,10 @@ CREATE TABLE "menu_items" (
 --> statement-breakpoint
 CREATE TABLE "store_settings" (
 	"id" integer PRIMARY KEY DEFAULT 1 NOT NULL,
-	"ordering_paused" boolean DEFAULT false NOT NULL,
+	"ordering_paused" boolean DEFAULT true NOT NULL,
 	"pack_unit_fee_kobo" bigint DEFAULT 0 NOT NULL,
 	"delivery_fee_kobo" bigint DEFAULT 0 NOT NULL,
 	"opening_hours" jsonb NOT NULL,
-	"timezone" text DEFAULT 'Africa/Lagos' NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "store_settings_single_row" CHECK ("store_settings"."id" = 1),
 	CONSTRAINT "store_settings_fees_nonneg" CHECK ("store_settings"."pack_unit_fee_kobo" >= 0 and "store_settings"."delivery_fee_kobo" >= 0)
