@@ -22,6 +22,7 @@ const env = {
   HYPERDRIVE: { connectionString: testDatabaseUrl() },
   // A throwaway signing key for this test run, made fresh each time. Not a real secret.
   BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
+  ALLOWED_ORIGINS: 'https://esweet.test',
 };
 
 type CallOptions = {

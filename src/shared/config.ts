@@ -15,7 +15,16 @@ export type Config = {
 };
 
 /** Every key the Worker reads. Also the only values the logger accepts for configKey. */
-export const CONFIG_KEYS = ['APP_ENV', 'HYPERDRIVE', 'BETTER_AUTH_SECRET'] as const;
+export const CONFIG_KEYS = [
+  'APP_ENV',
+  'HYPERDRIVE',
+  'BETTER_AUTH_SECRET',
+  'ALLOWED_ORIGINS',
+  'REQUIRE_PHONE_VERIFIED',
+  'GOOGLE_CLIENT_ID',
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
+] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
 export class ConfigError extends Error {
@@ -64,3 +73,59 @@ export const loadConfig = (env: unknown): Config => ({
   databaseUrl: databaseUrlOf(env),
   authSecret: authSecretOf(env),
 });
+
+/**
+ * The exact origins allowed to send POST, PUT, PATCH and DELETE: the site and one stable preview
+ * alias per environment, comma-separated. Each must be a bare origin (scheme, host, optional
+ * port; no path, no trailing slash). Missing or malformed throws, so writes fail closed.
+ */
+export const allowedOriginsOf = (env: unknown): string[] => {
+  const value = read(env, 'ALLOWED_ORIGINS');
+  if (value === undefined || value === '') throw new ConfigError('ALLOWED_ORIGINS', 'missing');
+  if (typeof value !== 'string') throw new ConfigError('ALLOWED_ORIGINS', 'invalid');
+  const origins = value.split(',').map((part) => part.trim());
+  for (const origin of origins) {
+    if (!isBareOrigin(origin)) throw new ConfigError('ALLOWED_ORIGINS', 'invalid');
+  }
+  return origins;
+};
+
+const isBareOrigin = (value: string): boolean => {
+  if (!/^https?:\/\//.test(value)) return false;
+  try {
+    return new URL(value).origin === value;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Whether checkout and addresses need a verified phone (not just a phone). A business rule under
+ * review: off unless set to exactly "true". Anything but "true" or "false" throws.
+ */
+export const requirePhoneVerifiedOf = (env: unknown): boolean => {
+  const value = read(env, 'REQUIRE_PHONE_VERIFIED');
+  if (value === undefined) return false;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new ConfigError('REQUIRE_PHONE_VERIFIED', 'invalid');
+};
+
+/** The Google OAuth client ID (public, not a secret): the audience every ID token must name. */
+export const googleClientIdOf = (env: unknown): string => {
+  const value = read(env, 'GOOGLE_CLIENT_ID');
+  if (value === undefined || value === '') throw new ConfigError('GOOGLE_CLIENT_ID', 'missing');
+  if (typeof value !== 'string') throw new ConfigError('GOOGLE_CLIENT_ID', 'invalid');
+  return value;
+};
+
+/** Resend's API key (a secret) and the From address for code emails. */
+export const resendConfigOf = (env: unknown): { apiKey: string; from: string } => {
+  const apiKey = read(env, 'RESEND_API_KEY');
+  if (apiKey === undefined || apiKey === '') throw new ConfigError('RESEND_API_KEY', 'missing');
+  if (typeof apiKey !== 'string') throw new ConfigError('RESEND_API_KEY', 'invalid');
+  const from = read(env, 'EMAIL_FROM');
+  if (from === undefined || from === '') throw new ConfigError('EMAIL_FROM', 'missing');
+  if (typeof from !== 'string') throw new ConfigError('EMAIL_FROM', 'invalid');
+  return { apiKey, from };
+};

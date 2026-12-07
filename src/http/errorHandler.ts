@@ -45,6 +45,9 @@ export const handleError = (error: unknown, c: Context<AppEnv>): Response => {
   }
 
   c.header('X-Request-Id', requestId);
+  if (appError.retryAfter !== null) {
+    c.header('Retry-After', String(Math.max(1, Math.ceil(appError.retryAfter))));
+  }
   return c.json(errorBody(appError, requestId), appError.status);
 };
 

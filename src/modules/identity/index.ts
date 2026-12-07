@@ -10,3 +10,8 @@ export {
 } from './service';
 export { requireRole, requireStaff, staffAuthContext } from './middleware';
 export { staffRoutes } from './routes';
+export { customerRoutes, type CustomerDeps } from './customerRoutes';
+export { requireCompleteProfile, requireCustomer } from './customerMiddleware';
+export { cleanUpCustomerCounters, type Customer } from './customerService';
+export type { EmailCodeMessage, EmailCodePurpose, EmailSender } from './email';
+export { googleIdTokenVerifier, type GoogleClaims, type GoogleIdTokenVerifier } from './google';

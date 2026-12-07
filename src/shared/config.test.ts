@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, appEnvOf, authSecretOf, databaseUrlOf, loadConfig } from './config';
+import {
+  ConfigError,
+  allowedOriginsOf,
+  appEnvOf,
+  authSecretOf,
+  databaseUrlOf,
+  loadConfig,
+  requirePhoneVerifiedOf,
+} from './config';
 
 const SECRET_URL = 'postgres://app_user:s3cret-pass@db.internal:5432/esweet';
 // A made-up value of the right length; not a real secret.
@@ -80,5 +88,42 @@ describe('config', () => {
     expect(JSON.stringify({ message: error.message, stack: error.stack })).not.toMatch(
       /s3cret|app_user|db\.internal/,
     );
+  });
+});
+
+describe('requirePhoneVerifiedOf (business setting, default off)', () => {
+  it('is false when not set, and reads "true" and "false"', () => {
+    expect(requirePhoneVerifiedOf({})).toBe(false);
+    expect(requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: 'false' })).toBe(false);
+    expect(requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: 'true' })).toBe(true);
+  });
+
+  it.each(['yes', '1', 'TRUE ', ''])('refuses %j as invalid rather than guessing', (value) => {
+    const error = failure(() => requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: value }));
+    expect(error.key).toBe('REQUIRE_PHONE_VERIFIED');
+    expect(error.problem).toBe('invalid');
+  });
+});
+
+describe('allowedOriginsOf', () => {
+  it('splits the comma-separated list and trims each origin', () => {
+    expect(
+      allowedOriginsOf({
+        ALLOWED_ORIGINS: ' https://esweet.ng , https://pr-1.esweet-web.pages.dev',
+      }),
+    ).toEqual(['https://esweet.ng', 'https://pr-1.esweet-web.pages.dev']);
+  });
+
+  it.each([
+    ['missing', {}],
+    ['missing', { ALLOWED_ORIGINS: '' }],
+    ['invalid', { ALLOWED_ORIGINS: 'esweet.ng' }],
+    ['invalid', { ALLOWED_ORIGINS: 'https://esweet.ng/' }],
+    ['invalid', { ALLOWED_ORIGINS: 'https://esweet.ng/api' }],
+    ['invalid', { ALLOWED_ORIGINS: '*' }],
+  ])('names ALLOWED_ORIGINS as %s for %j', (problem, env) => {
+    const error = failure(() => allowedOriginsOf(env));
+    expect(error.key).toBe('ALLOWED_ORIGINS');
+    expect(error.problem).toBe(problem);
   });
 });

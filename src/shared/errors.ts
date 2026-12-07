@@ -80,12 +80,18 @@ export class AppError extends Error {
   readonly code: ErrorCode;
   readonly status: ErrorStatus;
   readonly field: string | null;
+  /** Seconds until a retry can succeed; sent as Retry-After (RATE_LIMITED). */
+  readonly retryAfter: number | null;
 
-  constructor(code: ErrorCode, options: { message?: string; field?: string | null } = {}) {
+  constructor(
+    code: ErrorCode,
+    options: { message?: string; field?: string | null; retryAfter?: number } = {},
+  ) {
     super(options.message ?? DEFAULT_MESSAGE[code]);
     this.code = code;
     this.status = ERROR_STATUS[code];
     this.field = options.field ?? null;
+    this.retryAfter = options.retryAfter ?? null;
   }
 }
 

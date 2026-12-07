@@ -1,17 +1,35 @@
+import { ResendEmailSender } from './adapters/email/resend';
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
 import { menuRoutes } from './modules/catalog';
-import { staffRoutes } from './modules/identity';
+import {
+  customerRoutes,
+  googleIdTokenVerifier,
+  staffRoutes,
+  type EmailSender,
+  type GoogleIdTokenVerifier,
+} from './modules/identity';
 import { storeRoutes } from './modules/settings';
+import { googleClientIdOf, resendConfigOf } from './shared/config';
+
+/** Outside services the app talks to; tests pass fakes, the Worker uses the real ones. */
+export type AppDeps = { email?: EmailSender; google?: GoogleIdTokenVerifier };
 
 /** Builds the Worker's app. Tests build their own copies; the Worker uses the default export. */
-export const buildApp = () =>
+export const buildApp = (deps: AppDeps = {}) =>
   createApp((api) => {
     api.route('/', healthRoutes());
     api.route('/', menuRoutes());
     api.route('/', storeRoutes());
     api.route('/staff', staffRoutes());
+    api.route(
+      '/',
+      customerRoutes({
+        email: (env) => deps.email ?? new ResendEmailSender(resendConfigOf(env)),
+        google: (env) => deps.google ?? googleIdTokenVerifier(googleClientIdOf(env)),
+      }),
+    );
   });
 
 const app = buildApp();
