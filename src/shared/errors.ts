@@ -33,6 +33,8 @@ export const ERROR_STATUS = {
   REFERRAL_CODE_INVALID: 422,
   REFERRAL_CODE_LOCKED: 409,
   PROFILE_INCOMPLETE: 403,
+  // Staff
+  INVITE_INVALID: 400,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -67,6 +69,7 @@ const DEFAULT_MESSAGE: Record<ErrorCode, string> = {
   REFERRAL_CODE_INVALID: 'That referral code is not valid.',
   REFERRAL_CODE_LOCKED: 'A referral code is already set.',
   PROFILE_INCOMPLETE: 'Complete your profile to continue.',
+  INVITE_INVALID: 'This invite link is not valid or has expired. Ask for a new one.',
 };
 
 /** The fixed, safe message for a code (what AppError uses when none is given). */
