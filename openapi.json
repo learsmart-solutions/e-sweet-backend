@@ -52,7 +52,8 @@
                   "INVALID_PHONE",
                   "REFERRAL_CODE_INVALID",
                   "REFERRAL_CODE_LOCKED",
-                  "PROFILE_INCOMPLETE"
+                  "PROFILE_INCOMPLETE",
+                  "INVITE_INVALID"
                 ]
               },
               "message": {
@@ -233,6 +234,49 @@
           "password": { "type": "string", "minLength": 1, "maxLength": 128 }
         },
         "required": ["email", "password"]
+      },
+      "StaffInvite": {
+        "type": "object",
+        "properties": {
+          "invite": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "email": { "type": "string" },
+              "role": {
+                "type": "string",
+                "enum": ["admin", "kitchen", "counter", "dispatcher"]
+              },
+              "expiresAt": { "type": "string", "format": "date-time" }
+            },
+            "required": ["id", "email", "role", "expiresAt"]
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once and never stored. The admin passes on the link /staff/accept-invite#token=<token>; in the fragment, it never reaches a server log."
+          }
+        },
+        "required": ["invite", "token"]
+      },
+      "StaffInviteCreate": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "role": {
+            "type": "string",
+            "enum": ["admin", "kitchen", "counter", "dispatcher"]
+          }
+        },
+        "required": ["email", "role"]
+      },
+      "StaffInviteAccept": {
+        "type": "object",
+        "properties": {
+          "token": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "password": { "type": "string", "minLength": 8, "maxLength": 128 }
+        },
+        "required": ["token", "name", "password"]
       },
       "AdminMenu": {
         "type": "object",
@@ -654,6 +698,119 @@
           },
           "401": {
             "description": "UNAUTHENTICATED: no session, or it ended (12 h, 1 h idle, signed out).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/invites": {
+      "post": {
+        "tags": ["Staff"],
+        "summary": "Admin: invite an email as kitchen, counter or dispatcher staff (valid 48 h)",
+        "security": [{ "staffSession": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/StaffInviteCreate" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Invited. The token is in the response once and is never stored; a new invite to the same email cancels the previous one.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffInvite" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, not sent from our own origin, or role is admin (field role).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "EMAIL_TAKEN: already staff. CONFLICT: another invite to this email was made at the same moment.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/invites/accept": {
+      "post": {
+        "tags": ["Staff"],
+        "summary": "Accept an invite: set name and password. Does not sign in.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/StaffInviteAccept" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The staff account exists; sign in with the new password.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "INVITE_INVALID: unknown, already used, replaced or expired.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "EMAIL_TAKEN: this email became staff another way.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

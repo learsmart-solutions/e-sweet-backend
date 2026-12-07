@@ -1,5 +1,5 @@
 {
-  "id": "58be63f1-5fff-4c27-aa69-15c2fb87e290",
+  "id": "87ac8bbf-d40c-4da5-b8df-5a5958f48343",
   "prevId": "1d40cb92-4f63-4b18-b35b-778e4c84e42d",
   "version": "7",
   "dialect": "postgresql",
@@ -135,12 +135,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -522,6 +516,154 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.staff_invites": {
+      "name": "staff_invites",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "invited_by": {
+          "name": "invited_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_user_id": {
+          "name": "accepted_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "staff_invites_open_email_key": {
+          "name": "staff_invites_open_email_key",
+          "columns": [
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"staff_invites\".\"accepted_at\" is null and \"staff_invites\".\"revoked_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "staff_invites_invited_by_staff_users_id_fk": {
+          "name": "staff_invites_invited_by_staff_users_id_fk",
+          "tableFrom": "staff_invites",
+          "tableTo": "staff_users",
+          "columnsFrom": [
+            "invited_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "staff_invites_accepted_user_id_staff_users_id_fk": {
+          "name": "staff_invites_accepted_user_id_staff_users_id_fk",
+          "tableFrom": "staff_invites",
+          "tableTo": "staff_users",
+          "columnsFrom": [
+            "accepted_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "staff_invites_token_hash_key": {
+          "name": "staff_invites_token_hash_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "staff_invites_role_check": {
+          "name": "staff_invites_role_check",
+          "value": "\"staff_invites\".\"role\" in ('kitchen', 'counter', 'dispatcher')"
+        },
+        "staff_invites_email_lower_check": {
+          "name": "staff_invites_email_lower_check",
+          "value": "\"staff_invites\".\"email\" = lower(\"staff_invites\".\"email\")"
+        },
+        "staff_invites_expiry_check": {
+          "name": "staff_invites_expiry_check",
+          "value": "\"staff_invites\".\"expires_at\" > \"staff_invites\".\"created_at\""
+        },
+        "staff_invites_accepted_pair_check": {
+          "name": "staff_invites_accepted_pair_check",
+          "value": "(\"staff_invites\".\"accepted_at\" is null) = (\"staff_invites\".\"accepted_user_id\" is null)"
+        },
+        "staff_invites_accept_or_revoke_check": {
+          "name": "staff_invites_accept_or_revoke_check",
+          "value": "\"staff_invites\".\"accepted_at\" is null or \"staff_invites\".\"revoked_at\" is null"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.staff_sessions": {
