@@ -24,7 +24,12 @@ beforeEach(async () => {
   await clean();
   await runSeed(conn.db);
 });
-afterAll(clean);
+// Leave the database as a fresh migration does: no menu, and the default settings row (later test
+// files may rely on the row being there).
+afterAll(async () => {
+  await clean();
+  await conn.client.query(readFileSync(`db/migrations/${defaultRowMigration()}`, 'utf8'));
+});
 
 describe('seed', () => {
   it('is safe to run twice and keeps what staff changed', async () => {
@@ -55,15 +60,17 @@ describe('seed and store settings', () => {
 });
 
 // Found by name, so the test survives renumbering when migrations are regenerated.
-const DEFAULT_ROW_MIGRATION = readdirSync('db/migrations').find((name) =>
-  name.endsWith('_store_settings_default_row.sql'),
-)!;
+function defaultRowMigration(): string {
+  return readdirSync('db/migrations').find((name) =>
+    name.endsWith('_store_settings_default_row.sql'),
+  )!;
+}
 
 describe('a new environment', () => {
   // Puts the settings row back exactly as the migration leaves it.
   const asMigrated = async () => {
     await conn.client.query('truncate store_settings');
-    await conn.client.query(readFileSync(`db/migrations/${DEFAULT_ROW_MIGRATION}`, 'utf8'));
+    await conn.client.query(readFileSync(`db/migrations/${defaultRowMigration()}`, 'utf8'));
   };
 
   it('answers GET /api/store before any seed: paused and closed, not an error', async () => {

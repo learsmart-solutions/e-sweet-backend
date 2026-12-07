@@ -217,6 +217,44 @@ describe('menu items', () => {
     expect(row!.after).toMatchObject({ priceKobo: 275000 });
   });
 
+  it('audits a rename with the old and new name: menu names are not hidden as personal', async () => {
+    const { id } = await itemBySlug('jollof-rice');
+    const { rows } = await conn.client.query<{ name: string }>(
+      'select name from menu_items where id = $1',
+      [id],
+    );
+    const oldName = rows[0]!.name;
+
+    const res = await client.call('PATCH', `/admin/menu-items/${id}`, {
+      cookie: adminCookie,
+      body: { name: 'Party Jollof' },
+    });
+    expect(res.status).toBe(200);
+
+    const [row] = await auditRows(id);
+    expect(row!.before).toMatchObject({ name: oldName });
+    expect(row!.after).toMatchObject({ name: 'Party Jollof' });
+  });
+
+  it('audits a category rename with the old and new name', async () => {
+    const created = await client.call('POST', '/admin/categories', {
+      cookie: adminCookie,
+      body: { name: 'Swallow' },
+    });
+    const { category } = (await created.json()) as { category: { id: string } };
+
+    await client.call('PATCH', `/admin/categories/${category.id}`, {
+      cookie: adminCookie,
+      body: { name: 'Swallow & Soups' },
+    });
+
+    const rows = await auditRows(category.id);
+    expect(rows.map((r) => r.action)).toEqual(['category.created', 'category.updated']);
+    expect(rows[0]!.after).toMatchObject({ name: 'Swallow' });
+    expect(rows[1]!.before).toMatchObject({ name: 'Swallow' });
+    expect(rows[1]!.after).toMatchObject({ name: 'Swallow & Soups' });
+  });
+
   it('refuses an image that is not an https URL', async () => {
     const { id } = await itemBySlug('jollof-rice');
     const res = await client.call('PATCH', `/admin/menu-items/${id}`, {
@@ -239,6 +277,24 @@ describe('menu items', () => {
     });
     expect(res.status).toBe(409);
     expect(await errorOf(res)).toMatchObject({ code: 'CONFLICT', field: 'slug' });
+  });
+
+  it('a slug made from the name that is taken blames the name and says what to do', async () => {
+    const { rows } = await conn.client.query<{ name: string }>(
+      "select name from menu_items where slug = 'jollof-rice'",
+    );
+    const res = await client.call('POST', '/admin/menu-items', {
+      cookie: adminCookie,
+      // No slug: it is made from the name, which matches the existing item's slug.
+      body: { categoryId: await anyCategoryId(), name: 'Jollof Rice', priceKobo: 1 },
+    });
+    expect(rows[0]).toBeDefined();
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({
+      code: 'CONFLICT',
+      field: 'name',
+      message: 'Something with a similar name exists. Use a different name, or set a slug.',
+    });
   });
 
   it('answers 404 for an unknown item and 422 for a malformed id', async () => {

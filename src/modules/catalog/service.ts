@@ -1,10 +1,10 @@
 import type { z } from '@hono/zod-openapi';
 import * as audit from '../audit';
-import type { AuditActor } from '../audit';
+import type { AuditActor, AuditEntry } from '../audit';
 import { AppError } from '../../shared/errors';
 import { kobo } from '../../shared/money';
 import { lagosDate, systemClock, type Clock } from '../../shared/time';
-import { withTx, type Executor, type Tx } from '../../shared/tx';
+import { withTx, type ConstraintErrors, type Executor, type Tx } from '../../shared/tx';
 import {
   CategoryPatchBody,
   MenuItemPatchBody,
@@ -84,10 +84,20 @@ export const seedCatalog = async (
 
 export type AdminOptions = { clock?: Clock; requestId?: string };
 
-const SLUG_TAKEN = {
-  categories_slug_key: { code: 'CONFLICT', field: 'slug' },
-  menu_items_slug_key: { code: 'CONFLICT', field: 'slug' },
-} as const;
+/**
+ * A taken slug. When the admin gave no slug, it was made from the name, so the error blames the
+ * name and says what to do.
+ */
+const slugTaken = (slugGiven: boolean): ConstraintErrors => {
+  const error = slugGiven
+    ? { code: 'CONFLICT' as const, field: 'slug', message: 'That slug is already used.' }
+    : {
+        code: 'CONFLICT' as const,
+        field: 'name',
+        message: 'Something with a similar name exists. Use a different name, or set a slug.',
+      };
+  return { categories_slug_key: error, menu_items_slug_key: error };
+};
 
 const toAdminCategory = (row: CategoryRow): AdminCategory => ({
   id: row.id,
@@ -111,18 +121,22 @@ const toAdminItem = (row: MenuItemRow, today: string): AdminMenuItem => ({
   archived: row.archivedAt !== null,
 });
 
-// Audit snapshots. The audit module hides any key called "name" (meant for people), so menu
-// names are stored as categoryName and itemName.
+// Audit snapshots. The audit module hides any key containing "name" (meant for people); a menu
+// name is not personal, so every catalog record keeps it (MENU_AUDIT_KEEP).
+const MENU_AUDIT_KEEP = ['name'] as const;
+const recordMenuChange = (tx: Tx, entry: AuditEntry) =>
+  audit.record(tx, { ...entry, keep: MENU_AUDIT_KEEP });
+
 const categoryAudit = (row: CategoryRow) => ({
   slug: row.slug,
-  categoryName: row.name,
+  name: row.name,
   sortOrder: row.sortOrder,
   archived: row.archivedAt !== null,
 });
 const itemAudit = (row: MenuItemRow) => ({
   slug: row.slug,
   categoryId: row.categoryId,
-  itemName: row.name,
+  name: row.name,
   description: row.description,
   priceKobo: row.priceKobo,
   badge: row.badge,
@@ -183,7 +197,7 @@ export const createCategory = (
         name: body.name,
         sortOrder: body.sortOrder,
       });
-      await audit.record(tx, {
+      await recordMenuChange(tx, {
         actor,
         action: 'category.created',
         entity: { type: 'category', id: row.id },
@@ -192,7 +206,7 @@ export const createCategory = (
       });
       return toAdminCategory(row);
     },
-    { constraints: SLUG_TAKEN },
+    { constraints: slugTaken(body.slug !== undefined) },
   );
 };
 
@@ -207,7 +221,7 @@ export const updateCategory = (
   return withTx(db, async (tx) => {
     const before = await lockCategoryOr404(tx, id);
     const row = await updateCategoryRow(tx, id, patch);
-    await audit.record(tx, {
+    await recordMenuChange(tx, {
       actor,
       action: 'category.updated',
       entity: { type: 'category', id },
@@ -233,7 +247,7 @@ export const setCategoryArchived = (
     const row = await updateCategoryRow(tx, id, {
       archivedAt: archived ? (options.clock ?? systemClock).now() : null,
     });
-    await audit.record(tx, {
+    await recordMenuChange(tx, {
       actor,
       action: archived ? 'category.archived' : 'category.restored',
       entity: { type: 'category', id },
@@ -265,7 +279,7 @@ export const createMenuItem = (
         imageUrl: body.image,
         sortOrder: body.sortOrder,
       });
-      await audit.record(tx, {
+      await recordMenuChange(tx, {
         actor,
         action: 'menu_item.created',
         entity: { type: 'menu_item', id: row.id },
@@ -274,7 +288,7 @@ export const createMenuItem = (
       });
       return toAdminItem(row, todayIn(options));
     },
-    { constraints: SLUG_TAKEN },
+    { constraints: slugTaken(body.slug !== undefined) },
   );
 };
 
@@ -297,7 +311,7 @@ export const updateMenuItem = (
       await usableCategory(tx, changes.categoryId);
     }
     const row = await updateMenuItemRow(tx, id, changes);
-    await audit.record(tx, {
+    await recordMenuChange(tx, {
       actor,
       action: 'menu_item.updated',
       entity: { type: 'menu_item', id },
@@ -324,7 +338,7 @@ const changeItemState = (
     const changes = decide(before, today);
     if (changes === null) return toAdminItem(before, today);
     const row = await updateMenuItemRow(tx, id, changes);
-    await audit.record(tx, {
+    await recordMenuChange(tx, {
       actor,
       action,
       entity: { type: 'menu_item', id },
