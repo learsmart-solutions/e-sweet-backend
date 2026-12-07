@@ -17,7 +17,12 @@ export type MenuRow = {
   soldOutOn: string | null;
 };
 
-/** Every item that is not archived, in a category that is not archived, in display order. */
+/**
+ * Every item that is not archived, in a category that is not archived, in display order.
+ * Checkout must apply the same rule when it decides whether an item can be ordered: the item and
+ * its category both not archived (menu_items.archived_at, categories.archived_at), and the item
+ * not sold out today in Lagos (sold_out_on).
+ */
 export const listActiveMenuRows = (db: Executor): Promise<MenuRow[]> =>
   db
     .select({
