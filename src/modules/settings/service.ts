@@ -76,6 +76,21 @@ const toAdminSettings = (row: StoreSettingsRow): AdminStoreSettings => ({
   timezone: 'Africa/Lagos',
 });
 
+/**
+ * The before snapshot for the audit row. Stored hours that no longer parse are kept as they are,
+ * so an admin can still replace them instead of getting a 500.
+ */
+const auditSnapshot = (row: StoreSettingsRow): Record<string, unknown> => {
+  const hours = OpeningHoursSchema.safeParse(row.openingHours);
+  return {
+    orderingPaused: row.orderingPaused,
+    packUnitFeeKobo: row.packUnitFeeKobo,
+    deliveryFeeKobo: row.deliveryFeeKobo,
+    openingHours: hours.success ? hours.data : row.openingHours,
+    timezone: 'Africa/Lagos',
+  };
+};
+
 export const getStoreSettingsForAdmin = async (db: Executor): Promise<AdminStoreSettings> => {
   const row = await getStoreSettings(db);
   if (!row) throw new AppError('INTERNAL_ERROR');
@@ -108,7 +123,7 @@ export const updateStoreSettings = (
       actor,
       action: 'store_settings.updated',
       entity: { type: 'store_settings', id: '1' },
-      before: toAdminSettings(before),
+      before: auditSnapshot(before),
       after: toAdminSettings(row),
       requestId: options.requestId,
     });

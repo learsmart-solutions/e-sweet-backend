@@ -2,17 +2,28 @@ import { z } from '@hono/zod-openapi';
 import { MAX_KOBO } from '../../shared/money';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-/** Minutes since midnight for an HH:MM time. */
+/** A closing time may also be 24:00 (midnight at the end of the day). */
+const CLOSE_TIME = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
+const TIME_MESSAGE = 'Use a 24-hour time, HH:MM.';
+/** Minutes since midnight for an HH:MM time (24:00 is 1440). */
 export const timeToMinutes = (time: string): number =>
   Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 
 export const DayHoursSchema = z
   .object({
-    open: z.string().regex(TIME).openapi({ example: '10:00', description: 'Lagos time, HH:MM.' }),
-    close: z.string().regex(TIME).openapi({ example: '21:00' }),
+    open: z
+      .string()
+      .regex(TIME, TIME_MESSAGE)
+      .openapi({ example: '10:00', description: 'Lagos time, HH:MM.' }),
+    close: z
+      .string()
+      .regex(CLOSE_TIME, TIME_MESSAGE)
+      .openapi({ example: '21:00', description: 'Lagos time, HH:MM. 24:00 means midnight.' }),
   })
   // Hours that run past midnight are not supported yet: close must be after open on the same day.
-  .refine((hours) => timeToMinutes(hours.close) > timeToMinutes(hours.open))
+  .refine((hours) => timeToMinutes(hours.close) > timeToMinutes(hours.open), {
+    message: 'Closing time must be after opening time.',
+  })
   .openapi('DayHours');
 
 /** Opening hours for the week; null means closed that day. */

@@ -524,8 +524,62 @@ describe('store controls', () => {
     expect(row!.after).toMatchObject({ orderingPaused: true, deliveryFeeKobo: 150000 });
   });
 
+  // A full, valid week: tests change one day so only that day can be the reason for a refusal.
+  const week = {
+    sun: null,
+    mon: { open: '09:00', close: '20:00' },
+    tue: { open: '09:00', close: '20:00' },
+    wed: { open: '09:00', close: '20:00' },
+    thu: { open: '09:00', close: '20:00' },
+    fri: { open: '09:00', close: '20:00' },
+    sat: { open: '09:00', close: '20:00' },
+  };
+
+  it('refuses closing before opening on one day, naming that day, with a readable message', async () => {
+    const res = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: { ...week, mon: { open: '20:00', close: '09:00' } } },
+    });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      field: 'openingHours.mon',
+      message: 'Closing time must be after opening time.',
+    });
+  });
+
+  it('accepts 24:00 as a closing time (open until midnight), but not as an opening time', async () => {
+    const ok = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: { ...week, fri: { open: '18:00', close: '24:00' } } },
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ openingHours: { fri: { close: '24:00' } } });
+
+    const bad = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: { ...week, fri: { open: '24:00', close: '24:00' } } },
+    });
+    expect(bad.status).toBe(422);
+    expect(await errorOf(bad)).toMatchObject({ field: 'openingHours.fri.open' });
+  });
+
+  it('lets an admin replace stored hours that no longer parse, and audits the old value as stored', async () => {
+    const damaged = { mon: 'nonsense' };
+    await conn.client.query('update store_settings set opening_hours = $1', [
+      JSON.stringify(damaged),
+    ]);
+    const res = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: week },
+    });
+    expect(res.status).toBe(200);
+    const rows = (await auditRows('1')).filter((r) => r.actor_id === admin.id);
+    expect(rows.at(-1)!.before).toMatchObject({ openingHours: damaged });
+    expect(rows.at(-1)!.after).toMatchObject({ openingHours: week });
+  });
+
   it.each([
-    ['closing before opening', { openingHours: { mon: { open: '20:00', close: '09:00' } } }],
     ['a fractional fee', { deliveryFeeKobo: 100.5 }],
     ['a negative fee', { packUnitFeeKobo: -100 }],
     ['an empty change', {}],
