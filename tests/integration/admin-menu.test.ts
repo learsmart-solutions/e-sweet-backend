@@ -7,7 +7,7 @@ import { fixedClock } from '../../src/shared/time';
 import { connect, rollbackAfter, type Connection } from './harness';
 import {
   makeAdmin,
-  makeStaffAs,
+  makeStaff,
   resetStaffTables,
   signedIn,
   staffClient,
@@ -34,7 +34,7 @@ beforeAll(async () => {
   admin = await makeAdmin(conn.db);
   adminCookie = await signedIn(client, admin);
   for (const role of ['kitchen', 'counter', 'dispatcher'] as const) {
-    roleCookies[role] = await signedIn(client, await makeStaffAs(conn.db, role));
+    roleCookies[role] = await signedIn(client, await makeStaff(conn.db, client, role));
   }
 }, 120_000);
 beforeEach(async () => {

@@ -12,5 +12,13 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "db/*.ts", "db/seed/*.ts", "*.config.ts", "worker-configuration.d.ts"]
+  "include": [
+    "src",
+    "tests",
+    "scripts",
+    "db/*.ts",
+    "db/seed/*.ts",
+    "*.config.ts",
+    "worker-configuration.d.ts"
+  ]
 }
