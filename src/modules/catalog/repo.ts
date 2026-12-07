@@ -1,5 +1,5 @@
-import { asc, eq, isNull, sql } from 'drizzle-orm';
-import type { Executor } from '../../shared/tx';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import type { Executor, Tx } from '../../shared/tx';
 import { categories, menuItems } from './tables';
 
 export type MenuRow = {
@@ -17,7 +17,12 @@ export type MenuRow = {
   soldOutOn: string | null;
 };
 
-/** Every item that is not archived, with its category, in display order. */
+/**
+ * Every item that is not archived, in a category that is not archived, in display order.
+ * Checkout must apply the same rule when it decides whether an item can be ordered: the item and
+ * its category both not archived (menu_items.archived_at, categories.archived_at), and the item
+ * not sold out today in Lagos (sold_out_on).
+ */
 export const listActiveMenuRows = (db: Executor): Promise<MenuRow[]> =>
   db
     .select({
@@ -36,7 +41,7 @@ export const listActiveMenuRows = (db: Executor): Promise<MenuRow[]> =>
     })
     .from(menuItems)
     .innerJoin(categories, eq(categories.id, menuItems.categoryId))
-    .where(isNull(menuItems.archivedAt))
+    .where(and(isNull(menuItems.archivedAt), isNull(categories.archivedAt)))
     .orderBy(
       asc(categories.sortOrder),
       asc(categories.slug),
@@ -106,3 +111,65 @@ export const upsertItems = async (db: Executor, rows: readonly ItemSeed[]) => {
       },
     });
 };
+
+// Admin reads and writes. Writes take a Tx: they run only inside the service's transaction.
+
+export type CategoryRow = typeof categories.$inferSelect;
+export type MenuItemRow = typeof menuItems.$inferSelect;
+export type NewCategoryRow = Pick<typeof categories.$inferInsert, 'slug' | 'name' | 'sortOrder'>;
+export type CategoryChanges = Partial<Pick<CategoryRow, 'name' | 'sortOrder' | 'archivedAt'>>;
+export type NewMenuItemRow = Omit<
+  typeof menuItems.$inferInsert,
+  'id' | 'soldOutOn' | 'archivedAt' | 'createdAt' | 'updatedAt'
+>;
+export type MenuItemChanges = Partial<Omit<NewMenuItemRow, 'slug'>> &
+  Partial<Pick<MenuItemRow, 'soldOutOn' | 'archivedAt'>>;
+
+/** Every category and item, archived ones included, in display order. */
+export const listAllForAdmin = async (db: Executor) => ({
+  categories: await db
+    .select()
+    .from(categories)
+    .orderBy(asc(categories.sortOrder), asc(categories.slug)),
+  items: await db.select().from(menuItems).orderBy(asc(menuItems.sortOrder), asc(menuItems.slug)),
+});
+
+/** The category, locked until the transaction ends, or undefined. */
+export const lockCategory = async (tx: Tx, id: string): Promise<CategoryRow | undefined> =>
+  (await tx.select().from(categories).where(eq(categories.id, id)).for('update'))[0];
+
+export const insertCategory = async (tx: Tx, row: NewCategoryRow): Promise<CategoryRow> =>
+  (await tx.insert(categories).values(row).returning())[0]!;
+
+export const updateCategory = async (
+  tx: Tx,
+  id: string,
+  changes: CategoryChanges,
+): Promise<CategoryRow> =>
+  (
+    await tx
+      .update(categories)
+      .set({ ...changes, updatedAt: sql`now()` })
+      .where(eq(categories.id, id))
+      .returning()
+  )[0]!;
+
+/** The item, locked until the transaction ends, or undefined. */
+export const lockMenuItem = async (tx: Tx, id: string): Promise<MenuItemRow | undefined> =>
+  (await tx.select().from(menuItems).where(eq(menuItems.id, id)).for('update'))[0];
+
+export const insertMenuItem = async (tx: Tx, row: NewMenuItemRow): Promise<MenuItemRow> =>
+  (await tx.insert(menuItems).values(row).returning())[0]!;
+
+export const updateMenuItemRow = async (
+  tx: Tx,
+  id: string,
+  changes: MenuItemChanges,
+): Promise<MenuItemRow> =>
+  (
+    await tx
+      .update(menuItems)
+      .set({ ...changes, updatedAt: sql`now()` })
+      .where(eq(menuItems.id, id))
+      .returning()
+  )[0]!;

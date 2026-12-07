@@ -11,7 +11,9 @@ export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type Executor = Db | Tx;
 
 /** Unique-constraint names (23505) that mean a known domain error, e.g. users_phone_key. */
-export type ConstraintErrors = Readonly<Record<string, { code: ErrorCode; field: string | null }>>;
+export type ConstraintErrors = Readonly<
+  Record<string, { code: ErrorCode; field: string | null; message?: string }>
+>;
 
 const UNIQUE_VIOLATION = '23505';
 
@@ -39,7 +41,7 @@ export const withTx = async <T>(
     const { driverCode, constraint } = errorFacts(error);
     const known = constraint === undefined ? undefined : options.constraints?.[constraint];
     if (driverCode === UNIQUE_VIOLATION && known) {
-      throw new AppError(known.code, { field: known.field });
+      throw new AppError(known.code, { field: known.field, message: known.message });
     }
     // Anything else reaches the error handler, which answers INTERNAL_ERROR.
     throw error;

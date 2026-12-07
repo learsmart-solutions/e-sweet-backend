@@ -1,5 +1,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
+import { csrf } from '../../http/csrf';
 import type { AppEnv } from '../../http/openapi';
+import type { AuditActor } from '../audit';
 import { authSecretOf } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import { authenticate, type AuthContext, type Staff } from './service';
@@ -36,3 +38,28 @@ export const requireRole =
     if (!(roles as readonly string[]).includes(staff.role)) throw new AppError('FORBIDDEN');
     await next();
   };
+
+/** Sends Cache-Control: no-store on the answer: staff data is never cached by a browser or CDN. */
+export const noStore = (): MiddlewareHandler<AppEnv> => async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store');
+};
+
+/**
+ * The middleware for an admin-only route, in order: no-store, same-origin writes (CSRF), a staff
+ * session (401), the admin role (403). Put it on each route (createRoute's middleware), not on a
+ * router: routers mounted under the same base path share each other's `use('*')` middleware.
+ */
+export const adminOnly = (): MiddlewareHandler<AppEnv>[] => [
+  noStore(),
+  csrf(),
+  requireStaff(),
+  requireRole('admin'),
+];
+
+/** The signed-in staff member as the audit actor. Only after requireStaff. */
+export const staffActor = (c: Context<AppEnv>): AuditActor => {
+  const staff = c.get('staff');
+  if (!staff) throw new AppError('UNAUTHENTICATED');
+  return { type: 'staff', id: staff.id, role: staff.role };
+};

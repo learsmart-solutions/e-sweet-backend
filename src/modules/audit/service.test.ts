@@ -58,3 +58,20 @@ describe('redact', () => {
     });
   });
 });
+
+describe('redact with keep', () => {
+  it('stores kept top-level keys as they are and still redacts everything else', () => {
+    expect(redact({ name: 'Jollof rice', email: 'a@b.ng', priceKobo: 250000 }, ['name'])).toEqual({
+      name: 'Jollof rice',
+      email: CHANGED,
+      priceKobo: 250000,
+    });
+  });
+
+  it('keeps only at the top level: a nested key of the same name is still redacted', () => {
+    expect(redact({ name: 'Grills', owner: { name: 'Ada' } }, ['name'])).toEqual({
+      name: 'Grills',
+      owner: { name: CHANGED },
+    });
+  });
+});

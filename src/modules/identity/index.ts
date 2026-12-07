@@ -8,7 +8,14 @@ export {
   type NewAdmin,
   type Staff,
 } from './service';
-export { requireRole, requireStaff, staffAuthContext } from './middleware';
+export {
+  adminOnly,
+  noStore,
+  requireRole,
+  requireStaff,
+  staffActor,
+  staffAuthContext,
+} from './middleware';
 export { staffRoutes } from './routes';
 export { customerRoutes, type CustomerDeps } from './customerRoutes';
 export { requireCompleteProfile, requireCustomer } from './customerMiddleware';

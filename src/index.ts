@@ -2,7 +2,7 @@ import { ResendEmailSender } from './adapters/email/resend';
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
-import { menuRoutes } from './modules/catalog';
+import { adminMenuRoutes, menuRoutes } from './modules/catalog';
 import {
   customerRoutes,
   googleIdTokenVerifier,
@@ -23,6 +23,7 @@ export const buildApp = (deps: AppDeps = {}) =>
     api.route('/', menuRoutes());
     api.route('/', storeRoutes());
     api.route('/staff', staffRoutes());
+    api.route('/admin', adminMenuRoutes());
     api.route(
       '/',
       customerRoutes({
