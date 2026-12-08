@@ -118,7 +118,7 @@ unset DATABASE_URL DATABASE_BRANCH STAGING_DB_URL
 npm run deploy:staging
 ```
 
-Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUTH_SECRET` and `RESEND_API_KEY`). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version.
+Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUTH_SECRET` and `RESEND_API_KEY`). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version. Create the Resend key with "Sending access" only, limited to the `mail.e-sweet.ng` domain, so a leaked key can send code emails and nothing else.
 
 **Is this staging?**
 
