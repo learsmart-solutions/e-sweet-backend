@@ -5,6 +5,7 @@ import type { AuditActor } from '../../src/modules/audit';
 import { MAX_KOBO } from '../../src/shared/money';
 import { fixedClock } from '../../src/shared/time';
 import { connect, rollbackAfter, type Connection } from './harness';
+import { restoreMenuAndStore } from './order-fixtures';
 import {
   makeAdmin,
   makeStaff,
@@ -43,7 +44,8 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   if (conn) {
-    await resetCatalog();
+    // Leave the default settings row a fresh migration makes: later files only update it.
+    await restoreMenuAndStore(conn.client);
     await resetStaffTables(conn.client);
   }
   await conn?.end();
