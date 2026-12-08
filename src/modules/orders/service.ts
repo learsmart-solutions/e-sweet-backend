@@ -11,18 +11,22 @@ import {
   findCustomerKey,
   findCustomerOrderByCode,
   findOrder,
+  findOrderByCode,
   insertOrder,
   insertOrderEvent,
   insertOrderItems,
+  listBoardRows,
   listCustomerOrderRows,
+  listItemsOfOrders,
   listOrderEvents,
   listOrderItems,
   moveOrderStatus,
+  readFeedVersion,
   type OrderRow,
   type StampedStatus,
 } from './repo';
 import type { CreateOrderInput, OrderList, OrderView } from './schemas';
-import type { OrderStatus } from './tables';
+import type { FulfilmentType, OrderSource, OrderStatus } from './tables';
 import { canMove, needsReason } from './transitions';
 
 /** Who moved an order: written to order_events. */
@@ -191,15 +195,16 @@ export const createWebOrder = async (
 /**
  * The only way an order's status changes. A conditional update (WHERE status = the current one)
  * plus the stage timestamp, an order_events row and the order feed version, all in the caller's
- * transaction. INVALID_STATE_TRANSITION for a move not in the table, or when another request moved
- * the order first; VALIDATION_ERROR (field reason) when a cancel or reject has no reason.
+ * transaction. INVALID_STATE_TRANSITION for a move not in the table, when the order is not in
+ * `options.from` (the status the caller's screen showed), or when another request moved the order
+ * first; VALIDATION_ERROR (field reason) when a cancel or reject has no reason.
  */
 export const transition = async (
   tx: Tx,
   orderId: string,
   to: OrderStatus,
   actor: OrderActor,
-  options: { reason?: string } = {},
+  options: { reason?: string; from?: OrderStatus } = {},
 ): Promise<{ from: OrderStatus; to: OrderStatus }> => {
   const reason = options.reason?.trim() || null;
   if (needsReason(to) && reason === null) {
@@ -208,6 +213,9 @@ export const transition = async (
   const order = await findOrder(tx, orderId);
   if (!order) throw new AppError('NOT_FOUND');
   const from = order.status;
+  if (options.from !== undefined && options.from !== from) {
+    throw new AppError('INVALID_STATE_TRANSITION');
+  }
   // awaiting_payment is never a target, so every allowed move lands on a stamped status.
   if (!canMove(from, to, order.fulfilmentType) || to === 'awaiting_payment') {
     throw new AppError('INVALID_STATE_TRANSITION');
@@ -293,6 +301,104 @@ export const listCustomerOrders = async (db: Executor, customerId: string): Prom
     totalKobo: row.totalKobo,
   })),
 });
+
+/**
+ * Moves the order with this code (see transition). NOT_FOUND for an unknown code. Used by staff
+ * screens, which name orders by code.
+ */
+export const transitionByCode = async (
+  tx: Tx,
+  code: string,
+  to: OrderStatus,
+  actor: OrderActor,
+  options: { reason?: string; from?: OrderStatus } = {},
+): Promise<{ from: OrderStatus; to: OrderStatus }> => {
+  const order = await findOrderByCode(tx, code);
+  if (!order) throw new AppError('NOT_FOUND');
+  return transition(tx, order.id, to, actor, options);
+};
+
+/** An order as the staff board needs it: everything staff may see, before any is hidden by role. */
+export type BoardEntry = {
+  code: string;
+  callNumber: number | null;
+  status: OrderStatus;
+  source: OrderSource;
+  fulfilmentType: FulfilmentType;
+  receivedAt: Date | null;
+  acceptedAt: Date | null;
+  readyAt: Date | null;
+  outForDeliveryAt: Date | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  address: { street: string; area: string; state: string; directions: string | null } | null;
+  kitchenNote: string | null;
+  packCount: number;
+  items: { name: string; quantity: number }[];
+};
+
+/** The most orders the board lists at once; a full day is well under it. */
+export const BOARD_LIMIT = 100;
+
+const toBoardEntry = (row: OrderRow, items: { name: string; quantity: number }[]): BoardEntry => ({
+  code: row.code,
+  callNumber: row.dailyNumber,
+  status: row.status,
+  source: row.source,
+  fulfilmentType: row.fulfilmentType,
+  receivedAt: row.receivedAt,
+  acceptedAt: row.acceptedAt,
+  readyAt: row.readyAt,
+  outForDeliveryAt: row.outForDeliveryAt,
+  customerName: row.customerName,
+  customerPhone: row.customerPhone,
+  address:
+    row.fulfilmentType === 'delivery' && row.deliveryStreet
+      ? {
+          street: row.deliveryStreet,
+          area: row.deliveryArea ?? '',
+          state: row.deliveryState ?? '',
+          directions: row.deliveryDirections,
+        }
+      : null,
+  kitchenNote: row.kitchenNote,
+  packCount: row.packCount,
+  items,
+});
+
+/** The board's version; it changes whenever any order's status does. */
+export const boardVersion = (db: Executor): Promise<number> => readFeedVersion(db);
+
+/** Paid orders not yet finished, the longest-paid first, with their lines. */
+export const listBoard = async (db: Executor): Promise<BoardEntry[]> => {
+  const rows = await listBoardRows(db, BOARD_LIMIT);
+  const lines = await listItemsOfOrders(
+    db,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) =>
+    toBoardEntry(
+      row,
+      lines
+        .filter((line) => line.orderId === row.id)
+        .map(({ name, quantity }) => ({ name, quantity })),
+    ),
+  );
+};
+
+/** One order in board form, whatever its status; undefined for an unknown code. */
+export const boardEntryByCode = async (
+  db: Executor,
+  code: string,
+): Promise<BoardEntry | undefined> => {
+  const row = await findOrderByCode(db, code);
+  if (!row) return undefined;
+  const lines = await listItemsOfOrders(db, [row.id]);
+  return toBoardEntry(
+    row,
+    lines.map(({ name, quantity }) => ({ name, quantity })),
+  );
+};
 
 /** How long a retry with the same Idempotency-Key returns the same order. */
 export const IDEMPOTENCY_KEY_HOURS = 24;

@@ -1,0 +1,467 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { transition, type OrderStatus } from '../../src/modules/orders';
+import { fixedClock } from '../../src/shared/time';
+import { withTx } from '../../src/shared/tx';
+import {
+  FakeEmail,
+  FakeGoogle,
+  customerClient,
+  errorOf,
+  resetCustomerTables,
+  verifiedCustomer,
+  type CustomerClient,
+} from './customer-app';
+import { connect, type Connection } from './harness';
+import {
+  ADDRESS,
+  NOON,
+  deliveryBody,
+  putMenu,
+  restoreMenuAndStore,
+  setStore,
+} from './order-fixtures';
+import {
+  makeAdmin,
+  makeStaff,
+  resetStaffTables,
+  signedIn,
+  staffClient,
+  type StaffClient,
+} from './staff-app';
+
+/**
+ * The kitchen board and the delivery steps, through the real app. Orders are placed by a real
+ * customer and marked paid with orders.transition (as the payment will), then moved by staff.
+ */
+
+let conn: Connection;
+let email: FakeEmail;
+let shop: CustomerClient;
+let staff: StaffClient;
+let customer: { cookie: string };
+const cookie = {} as Record<'admin' | 'kitchen' | 'kitchen2' | 'counter' | 'dispatcher', string>;
+const staffId = {} as Record<keyof typeof cookie, string>;
+
+const pickupBody = { ...deliveryBody, fulfilmentType: 'pickup', address: undefined };
+
+type BoardOrder = {
+  code: string;
+  callNumber: number | null;
+  status: OrderStatus;
+  source: string;
+  fulfilmentType: 'pickup' | 'delivery';
+  receivedAt: string;
+  customerName: string | null;
+  phone: string | null;
+  address: { street: string; area: string; state: string; directions: string | null } | null;
+  kitchenNote: string | null;
+  packCount: number;
+  items: { name: string; quantity: number }[];
+};
+type Board = { version: number; orders: BoardOrder[] };
+
+beforeAll(async () => {
+  conn = await connect();
+  await resetStaffTables(conn.client);
+  await resetCustomerTables(conn.client);
+  await putMenu(conn.client);
+  await setStore(conn.client);
+
+  email = new FakeEmail();
+  shop = customerClient({ email, google: new FakeGoogle(), clock: fixedClock(NOON) });
+  const who = await verifiedCustomer(shop, email);
+  const res = await shop.updateMe(who.cookie, {
+    firstName: 'Ada',
+    lastName: 'Obi',
+    phone: '08031234567',
+  });
+  expect(res.status).toBe(200);
+  customer = who;
+
+  staff = staffClient();
+  const admin = await makeAdmin(conn.db);
+  cookie.admin = await signedIn(staff, admin);
+  staffId.admin = admin.id;
+  for (const [name, role] of [
+    ['kitchen', 'kitchen'],
+    ['kitchen2', 'kitchen'],
+    ['counter', 'counter'],
+    ['dispatcher', 'dispatcher'],
+  ] as const) {
+    const member = await makeStaff(conn.db, staff, role);
+    cookie[name] = await signedIn(staff, member);
+    staffId[name] = member.id;
+  }
+});
+
+beforeEach(async () => {
+  await conn.client.query('truncate orders, order_day_numbers cascade');
+});
+
+afterAll(async () => {
+  if (conn) {
+    await resetCustomerTables(conn.client);
+    await resetStaffTables(conn.client);
+    await restoreMenuAndStore(conn.client);
+  }
+  await conn?.end();
+});
+
+/** A customer's order, awaiting payment. */
+const placed = async (body: object = deliveryBody): Promise<string> => {
+  const res = await shop.call('POST', '/orders', {
+    cookie: customer.cookie,
+    body,
+    headers: { 'Idempotency-Key': randomUUID() },
+  });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { code: string }).code;
+};
+
+const idOf = async (code: string) =>
+  (await conn.client.query<{ id: string }>('select id from orders where code = $1', [code]))
+    .rows[0]!.id;
+
+/** Marks an order paid, as the payment confirmation will. */
+const pay = async (code: string) => {
+  const id = await idOf(code);
+  await withTx(conn.db, (tx) => transition(tx, id, 'received', { kind: 'system' }));
+};
+
+/** A placed and paid order, on the board in `received`. */
+const paid = async (body: object = deliveryBody): Promise<string> => {
+  const code = await placed(body);
+  await pay(code);
+  return code;
+};
+
+const statusOf = async (code: string) =>
+  (await conn.client.query('select status from orders where code = $1', [code])).rows[0]!
+    .status as OrderStatus;
+
+type Who = keyof typeof cookie;
+const board = (who: Who, since?: number | string) =>
+  staff.call('GET', `/kitchen/orders${since === undefined ? '' : `?since=${since}`}`, {
+    cookie: cookie[who],
+  });
+const boardOf = async (who: Who): Promise<Board> => {
+  const res = await board(who);
+  expect(res.status).toBe(200);
+  return (await res.json()) as Board;
+};
+const act = (who: Who | null, code: string, action: string, body?: unknown) =>
+  staff.call('POST', `/kitchen/orders/${code}/${action}`, {
+    ...(who === null ? {} : { cookie: cookie[who] }),
+    body,
+  });
+
+describe('GET /api/kitchen/orders', () => {
+  it('needs a staff session', async () => {
+    const res = await staff.call('GET', '/kitchen/orders');
+    expect(res.status).toBe(401);
+    expect((await errorOf(res)).code).toBe('UNAUTHENTICATED');
+  });
+
+  it('is not open to a customer session', async () => {
+    const res = await staff.call('GET', '/kitchen/orders', { cookie: customer.cookie });
+    expect(res.status).toBe(401);
+  });
+
+  it('is open to every staff role and is never cached', async () => {
+    for (const who of ['admin', 'kitchen', 'counter', 'dispatcher'] as const) {
+      const res = await board(who);
+      expect(res.status, who).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+    }
+  });
+
+  it('shows paid orders still in progress, oldest paid first, and nothing unpaid or finished', async () => {
+    const first = await paid();
+    const second = await paid(pickupBody);
+    const unpaid = await placed();
+    const done = await paid(pickupBody);
+    for (const action of ['accept', 'ready', 'collected']) {
+      expect((await act('admin', done, action)).status).toBe(200);
+    }
+    const rejected = await paid();
+    expect((await act('kitchen', rejected, 'reject', { reason: 'Out of rice' })).status).toBe(200);
+
+    const { orders } = await boardOf('kitchen');
+    expect(orders.map((o) => o.code)).toEqual([first, second]);
+    expect(orders.map((o) => o.code)).not.toContain(unpaid);
+  });
+
+  it('shows what the kitchen needs: call-out number, items, packs and the note', async () => {
+    const code = await paid();
+    const [order] = (await boardOf('kitchen')).orders;
+    expect(order).toMatchObject({
+      code,
+      callNumber: 1,
+      status: 'received',
+      source: 'web',
+      fulfilmentType: 'delivery',
+      customerName: 'Ada Obi',
+      kitchenNote: 'Less pepper',
+      packCount: 2,
+      items: [
+        { name: 'Party jollof rice', quantity: 2 },
+        { name: 'Coke', quantity: 1 },
+      ],
+    });
+    expect(Date.parse(order!.receivedAt)).not.toBeNaN();
+  });
+
+  it('shows the phone and delivery address only to dispatch and admin', async () => {
+    await paid();
+    for (const who of ['kitchen', 'counter'] as const) {
+      const [order] = (await boardOf(who)).orders;
+      expect(order, who).toMatchObject({ phone: null, address: null });
+    }
+    for (const who of ['dispatcher', 'admin'] as const) {
+      const [order] = (await boardOf(who)).orders;
+      expect(order, who).toMatchObject({
+        phone: '+2348031234567',
+        address: { ...ADDRESS },
+      });
+    }
+  });
+
+  it('answers 304 with no body while nothing has changed, and 200 once something has', async () => {
+    const code = await paid();
+    const { version } = await boardOf('kitchen');
+
+    const same = await board('kitchen', version);
+    expect(same.status).toBe(304);
+    expect(await same.text()).toBe('');
+
+    expect((await act('kitchen', code, 'accept')).status).toBe(200);
+    const changed = await board('kitchen', version);
+    expect(changed.status).toBe(200);
+    const after = (await changed.json()) as Board;
+    expect(after.version).toBeGreaterThan(version);
+    expect(after.orders[0]).toMatchObject({ code, status: 'preparing' });
+  });
+
+  it('answers 200 for a version it has not reached (the board restarts from the full list)', async () => {
+    await paid();
+    const { version } = await boardOf('kitchen');
+    expect((await board('kitchen', version + 1000)).status).toBe(200);
+  });
+
+  it('refuses a since that is not a whole number', async () => {
+    for (const since of ['abc', '-1', '1.5']) {
+      const res = await board('kitchen', since);
+      expect(res.status, since).toBe(422);
+      expect((await errorOf(res)).field).toBe('since');
+    }
+  });
+});
+
+describe('kitchen moves', () => {
+  it('accepts and marks ready, recording who did it', async () => {
+    const code = await paid();
+    const accepted = await act('kitchen', code, 'accept');
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ code, status: 'preparing' });
+
+    const ready = await act('kitchen', code, 'ready');
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toMatchObject({ code, status: 'ready' });
+
+    const events = await conn.client.query(
+      `select to_status, actor_kind, actor_id, actor_role from order_events
+         where order_id = $1 and to_status in ('preparing', 'ready') order by id`,
+      [await idOf(code)],
+    );
+    expect(events.rows).toEqual([
+      {
+        to_status: 'preparing',
+        actor_kind: 'staff',
+        actor_id: staffId.kitchen,
+        actor_role: 'kitchen',
+      },
+      { to_status: 'ready', actor_kind: 'staff', actor_id: staffId.kitchen, actor_role: 'kitchen' },
+    ]);
+  });
+
+  it('rejects only with a reason, stores it, and takes the order off the board', async () => {
+    const code = await paid();
+    expect((await act('kitchen', code, 'reject')).status).toBe(422);
+    for (const body of [{}, { reason: '   ' }]) {
+      const res = await act('kitchen', code, 'reject', body);
+      expect(res.status).toBe(422);
+      expect((await errorOf(res)).field).toBe('reason');
+    }
+    expect(await statusOf(code)).toBe('received');
+
+    const res = await act('kitchen', code, 'reject', { reason: 'Out of rice' });
+    expect(res.status).toBe(200);
+    const row = await conn.client.query('select status, close_reason from orders where code = $1', [
+      code,
+    ]);
+    expect(row.rows[0]).toEqual({ status: 'rejected', close_reason: 'Out of rice' });
+    expect((await boardOf('kitchen')).orders).toEqual([]);
+  });
+
+  it('never moves an unpaid order: the kitchen cannot accept or reject it', async () => {
+    const code = await placed();
+    expect((await act('kitchen', code, 'accept')).status).toBe(409);
+    expect((await act('kitchen', code, 'reject', { reason: 'No' })).status).toBe(409);
+    expect(await statusOf(code)).toBe('awaiting_payment');
+  });
+
+  it('does not skip a step: ready before accept is refused', async () => {
+    const code = await paid();
+    const res = await act('kitchen', code, 'ready');
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('INVALID_STATE_TRANSITION');
+    expect(await statusOf(code)).toBe('received');
+  });
+
+  it('moves an order once when two cooks accept it at the same moment', async () => {
+    const code = await paid();
+    const results = await Promise.all([
+      act('kitchen', code, 'accept'),
+      act('kitchen2', code, 'accept'),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const events = await conn.client.query(
+      `select count(*)::int as n from order_events where order_id = $1 and to_status = 'preparing'`,
+      [await idOf(code)],
+    );
+    expect(events.rows[0].n).toBe(1);
+  });
+});
+
+describe('delivery and pickup moves', () => {
+  /** An order the kitchen has accepted and marked ready. */
+  const readyOrder = async (body: object = deliveryBody) => {
+    const code = await paid(body);
+    expect((await act('kitchen', code, 'accept')).status).toBe(200);
+    expect((await act('kitchen', code, 'ready')).status).toBe(200);
+    return code;
+  };
+
+  it('dispatch sends a delivery out and marks it delivered', async () => {
+    const code = await readyOrder();
+    const out = await act('dispatcher', code, 'out-for-delivery');
+    expect(out.status).toBe(200);
+    expect(await out.json()).toMatchObject({ code, status: 'out_for_delivery' });
+    const delivered = await act('dispatcher', code, 'delivered');
+    expect(delivered.status).toBe(200);
+    expect(await delivered.json()).toMatchObject({ code, status: 'completed' });
+  });
+
+  it('the counter hands over a pickup order: collected', async () => {
+    const code = await readyOrder(pickupBody);
+    const res = await act('counter', code, 'collected');
+    expect(res.status).toBe(200);
+    expect(await statusOf(code)).toBe('completed');
+  });
+
+  it('does not mark a ready pickup order delivered, nor a delivery order collected', async () => {
+    const pickup = await readyOrder(pickupBody);
+    expect((await act('dispatcher', pickup, 'delivered')).status).toBe(409);
+    expect((await act('dispatcher', pickup, 'out-for-delivery')).status).toBe(409);
+    expect(await statusOf(pickup)).toBe('ready');
+
+    const delivery = await readyOrder();
+    expect((await act('dispatcher', delivery, 'collected')).status).toBe(409);
+    expect(await statusOf(delivery)).toBe('ready');
+  });
+
+  it('lets an admin make every move', async () => {
+    const delivery = await paid();
+    for (const action of ['accept', 'ready', 'out-for-delivery', 'delivered']) {
+      expect((await act('admin', delivery, action)).status, action).toBe(200);
+    }
+    const pickup = await paid(pickupBody);
+    for (const action of ['accept', 'ready', 'collected']) {
+      expect((await act('admin', pickup, action)).status, action).toBe(200);
+    }
+  });
+});
+
+describe('who may do what', () => {
+  // Each move with the roles that may NOT make it. The order is put in the move's from-status
+  // first, so a 403 here can only come from the role check.
+  const refused: [action: string, from: OrderStatus, fulfilment: 'pickup' | 'delivery', Who[]][] = [
+    ['accept', 'received', 'delivery', ['counter', 'dispatcher']],
+    ['reject', 'received', 'delivery', ['counter', 'dispatcher']],
+    ['ready', 'preparing', 'delivery', ['counter', 'dispatcher']],
+    ['out-for-delivery', 'ready', 'delivery', ['kitchen', 'counter']],
+    ['delivered', 'out_for_delivery', 'delivery', ['kitchen', 'counter']],
+    ['collected', 'ready', 'pickup', ['kitchen']],
+  ];
+
+  const orderIn = async (status: OrderStatus, fulfilment: 'pickup' | 'delivery') => {
+    const code = await paid(fulfilment === 'pickup' ? pickupBody : deliveryBody);
+    const steps: Partial<Record<OrderStatus, string[]>> = {
+      received: [],
+      preparing: ['accept'],
+      ready: ['accept', 'ready'],
+      out_for_delivery: ['accept', 'ready', 'out-for-delivery'],
+    };
+    for (const action of steps[status]!) {
+      expect((await act('admin', code, action)).status).toBe(200);
+    }
+    return code;
+  };
+
+  for (const [action, from, fulfilment, roles] of refused) {
+    it(`refuses ${action} for ${roles.join(' and ')}, and changes nothing`, async () => {
+      const code = await orderIn(from, fulfilment);
+      for (const who of roles) {
+        const res = await act(who, code, action, action === 'reject' ? { reason: 'x' } : undefined);
+        expect(res.status, who).toBe(403);
+        expect((await errorOf(res)).code).toBe('FORBIDDEN');
+      }
+      expect(await statusOf(code)).toBe(from);
+    });
+  }
+
+  it('needs a staff session for every move', async () => {
+    const code = await paid();
+    const res = await act(null, code, 'accept');
+    expect(res.status).toBe(401);
+    expect(await statusOf(code)).toBe('received');
+  });
+
+  it('refuses a move sent from another site (CSRF)', async () => {
+    const code = await paid();
+    const res = await staff.call('POST', `/kitchen/orders/${code}/accept`, {
+      cookie: cookie.kitchen,
+      origin: 'https://evil.test',
+    });
+    expect(res.status).toBe(403);
+    expect(await statusOf(code)).toBe('received');
+  });
+
+  it('answers 404 for an unknown order and 422 for a malformed code', async () => {
+    expect((await act('kitchen', 'ES-000000', 'accept')).status).toBe(404);
+    const bad = await act('kitchen', 'not-a-code', 'accept');
+    expect(bad.status).toBe(422);
+    expect((await errorOf(bad)).field).toBe('code');
+  });
+});
+
+describe('customer tracking', () => {
+  it('shows the customer each step the kitchen and dispatch made', async () => {
+    const code = await paid();
+    for (const action of ['accept', 'ready', 'out-for-delivery']) {
+      expect((await act('admin', code, action)).status).toBe(200);
+    }
+    const res = await shop.call('GET', `/orders/${code}`, { cookie: customer.cookie });
+    expect(res.status).toBe(200);
+    const order = (await res.json()) as { status: string; history: { status: string }[] };
+    expect(order.status).toBe('out_for_delivery');
+    expect(order.history.map((h) => h.status)).toEqual([
+      'awaiting_payment',
+      'received',
+      'preparing',
+      'ready',
+      'out_for_delivery',
+    ]);
+  });
+});

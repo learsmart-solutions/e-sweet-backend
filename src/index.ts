@@ -11,6 +11,7 @@ import {
   type EmailSender,
   type GoogleIdTokenVerifier,
 } from './modules/identity';
+import { kitchenRoutes } from './modules/kitchen';
 import { orderRoutes } from './modules/orders';
 import { storeRoutes } from './modules/settings';
 import { googleClientIdOf, resendConfigOf } from './shared/config';
@@ -41,6 +42,7 @@ export const buildApp = (deps: AppDeps = {}) =>
     );
     api.route('/', checkoutRoutes({ clock: deps.clock }));
     api.route('/', orderRoutes({ clock: deps.clock }));
+    api.route('/', kitchenRoutes());
   });
 
 const app = buildApp();
