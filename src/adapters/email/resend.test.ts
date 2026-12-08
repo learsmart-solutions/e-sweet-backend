@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ResendEmailSender } from './resend';
 
-const config = { apiKey: 'test-key-not-real', from: "e'sweet <codes@esweet.test>" };
+const config = {
+  apiKey: 'test-key-not-real',
+  from: "e'sweet <codes@esweet.test>",
+  replyTo: 'support@esweet.test',
+};
 
 const recorder = (status: number) => {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -28,7 +32,11 @@ describe('ResendEmailSender', () => {
     const headers = calls[0]!.init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer test-key-not-real');
     const body = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>;
-    expect(body).toMatchObject({ from: config.from, to: ['ada@esweet.test'] });
+    expect(body).toMatchObject({
+      from: config.from,
+      reply_to: 'support@esweet.test',
+      to: ['ada@esweet.test'],
+    });
     expect(body.text).toContain('482913');
     expect(body.subject).toContain('verification');
   });

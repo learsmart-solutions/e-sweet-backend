@@ -16,6 +16,7 @@ const SOURCES = {
   GOOGLE_CLIENT_ID: 'var',
   RESEND_API_KEY: 'secret',
   EMAIL_FROM: 'var',
+  EMAIL_REPLY_TO: 'var',
 } as const satisfies Record<ConfigKey, 'var' | 'secret' | 'binding'>;
 
 const keysFrom = (source: 'var' | 'secret' | 'binding') =>
@@ -66,6 +67,8 @@ describe('wrangler.jsonc gives every deployed environment what the Worker reads'
       if (!isPlaceholder(google)) expect(google).toMatch(/\.apps\.googleusercontent\.com$/);
       const from = vars.EMAIL_FROM as string;
       if (!isPlaceholder(from)) expect(from).toContain('@');
+      const replyTo = vars.EMAIL_REPLY_TO as string;
+      if (!isPlaceholder(replyTo)) expect(replyTo).toContain('@');
     });
 
     it.each(keysFrom('secret'))('requires the secret %s', (key) => {

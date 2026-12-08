@@ -18,7 +18,7 @@ const TIMEOUT_MS = 10_000;
  */
 export class ResendEmailSender implements EmailSender {
   constructor(
-    private readonly config: { apiKey: string; from: string },
+    private readonly config: { apiKey: string; from: string; replyTo: string },
     private readonly send: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
@@ -31,6 +31,7 @@ export class ResendEmailSender implements EmailSender {
       },
       body: JSON.stringify({
         from: this.config.from,
+        reply_to: this.config.replyTo,
         to: [message.to],
         subject: SUBJECTS[message.purpose],
         text:

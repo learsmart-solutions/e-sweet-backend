@@ -28,3 +28,5 @@ GOOGLE_CLIENT_ID=
 RESEND_API_KEY=
 # The From address for code emails, on a domain verified in Resend. Not a secret.
 EMAIL_FROM=
+# Where replies to code emails go (the support inbox). Not a secret.
+EMAIL_REPLY_TO=
