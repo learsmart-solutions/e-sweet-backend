@@ -85,6 +85,7 @@ describe('sign-up', () => {
     });
     expect(res.headers.getSetCookie()).toEqual([]);
     expect(email.lastCode(address)).toMatch(/^\d{6}$/);
+    expect(email.sentTo(address)[0]!.expiresInMinutes).toBe(10);
     expect(
       await count('select 1 from users where email = $1 and email_verified = false', [address]),
     ).toBe(1);
@@ -469,6 +470,38 @@ describe('hourly caps on sign-up, resend and forgot-password', () => {
   });
 });
 
+describe('hourly cap on code checks per IP (verify-email and reset-password together)', () => {
+  const ATTACKER = '198.51.100.60';
+
+  it('the 31st code check from one IP in an hour is refused before any code is tried', async () => {
+    // One IP guessing across many addresses, three tries or fewer at each: verify and reset share
+    // the cap.
+    for (let i = 0; i < 15; i++) {
+      const verify = await client.verifyEmail(newEmail(), '000000', { ip: ATTACKER });
+      expect(verify.status).toBe(400);
+      const reset = await client.resetPassword(newEmail(), '000000', NEW_PASSWORD, {
+        ip: ATTACKER,
+      });
+      expect(reset.status).toBe(400);
+    }
+    const address = newEmail();
+    expect((await client.signup(address)).status).toBe(200);
+    const code = email.lastCode(address);
+
+    const refused = await client.verifyEmail(address, code, { ip: ATTACKER });
+    expect(refused.status).toBe(429);
+    expect((await errorOf(refused)).code).toBe('RATE_LIMITED');
+    expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0);
+    const resetRefused = await client.resetPassword(address, code, NEW_PASSWORD, { ip: ATTACKER });
+    expect(resetRefused.status).toBe(429);
+
+    // The refused checks used none of the owner's tries: the code still works from their own IP.
+    expect((await client.verifyEmail(address, code, { ip: '198.51.100.61' })).status).toBe(200);
+    await passHour();
+    expect((await client.verifyEmail(newEmail(), '000000', { ip: ATTACKER })).status).toBe(400);
+  });
+});
+
 describe('login', () => {
   it('signs in a verified customer with the 30-day cookie', async () => {
     const { email: address, id } = await verifiedCustomer(client, email);
@@ -726,6 +759,19 @@ describe('Google sign-in', () => {
       origin: 'https://evil.example',
     });
     expect(res.status).toBe(403);
+  });
+
+  it('a missing GOOGLE_CLIENT_ID breaks only Google sign-in', async () => {
+    const noGoogle = customerClient({ email, google }, { GOOGLE_CLIENT_ID: '' });
+
+    const { cookie, email: address } = await verifiedCustomer(noGoogle, email);
+    expect((await noGoogle.me(cookie)).status).toBe(200);
+    expect((await noGoogle.login(address)).status).toBe(200);
+    expect((await noGoogle.forgotPassword(address)).status).toBe(200);
+
+    const res = await noGoogle.google(google.token({ email: newEmail('google') }));
+    expect(res.status).toBe(500);
+    expect(await count('select 1 from user_accounts where provider_id = $1', ['google'])).toBe(0);
   });
 });
 
@@ -1053,7 +1099,7 @@ describe('GET and PATCH /me', () => {
     expect(await (await client.me(me.cookie)).json()).toMatchObject({ referralCodeSet: false });
   });
 
-  it('a rejected referral code does not block the rest of the change', async () => {
+  it('a rejected referral code rejects the whole change', async () => {
     const { cookie } = await verifiedCustomer(client, email);
     const res = await client.updateMe(cookie, { firstName: 'Ada', referralCode: 'ZZZ-99Z' });
     expect(res.status).toBe(422);
@@ -1071,8 +1117,8 @@ describe('GET and PATCH /me', () => {
   });
 });
 
-describe('origin allowlist on customer routes', () => {
-  it('a listed preview origin works end to end on its own host', async () => {
+describe('same-origin check on customer routes', () => {
+  it('a preview deployment works end to end on its own host', async () => {
     const opts = { origin: PREVIEW_ORIGIN, site: PREVIEW_ORIGIN };
     const address = newEmail();
     expect((await client.signup(address, PASSWORD, opts)).status).toBe(200);
@@ -1081,11 +1127,8 @@ describe('origin allowlist on customer routes', () => {
     expect((await client.logout(customerCookie(res), opts)).status).toBe(204);
   });
 
-  it('an unlisted preview origin is refused', async () => {
-    const res = await client.signup(newEmail(), PASSWORD, {
-      origin: 'https://pr-43.esweet-web.pages.dev',
-      site: 'https://pr-43.esweet-web.pages.dev',
-    });
+  it("a preview's Origin is refused on the main site", async () => {
+    const res = await client.signup(newEmail(), PASSWORD, { origin: PREVIEW_ORIGIN });
     expect(res.status).toBe(403);
   });
 

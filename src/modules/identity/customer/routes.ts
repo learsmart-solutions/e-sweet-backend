@@ -2,6 +2,7 @@ import { createRoute } from '@hono/zod-openapi';
 import type { Context, MiddlewareHandler } from 'hono';
 import { csrf } from '../../../http/csrf';
 import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../../http/openapi';
+import { googleClientIdOf } from '../../../shared/config';
 import { CUSTOMER_SESSION_COOKIE } from './auth';
 import { customerContext, requireCustomer } from './middleware';
 import {
@@ -78,6 +79,7 @@ const verifyRoute = createRoute({
     400: errorResponse('CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).'),
     403: forbidden,
     422: invalid,
+    429: limited,
   },
 });
 
@@ -150,6 +152,7 @@ const resetRoute = createRoute({
     400: errorResponse('CODE_INVALID, CODE_EXPIRED or CODE_LOCKED.'),
     403: forbidden,
     422: invalid,
+    429: limited,
   },
 });
 
@@ -256,7 +259,9 @@ export const customerRoutes = (deps: CustomerDeps) => {
   routes.openapi(googleRoute, async (c) => {
     const ctx = await customerContext(c);
     const body = c.req.valid('json');
-    const result = await googleSignIn(ctx, requestFacts(c), deps.google(c.env), body);
+    // Read here only, so a missing GOOGLE_CLIENT_ID breaks Google sign-in and nothing else.
+    const google = { clientId: googleClientIdOf(c.env), verify: deps.google(c.env) };
+    const result = await googleSignIn(ctx, requestFacts(c), google, body);
     setCookies(c, result.setCookies);
     return c.json({ user: await getCustomerView(ctx, result.userId) }, 200);
   });
@@ -269,7 +274,7 @@ export const customerRoutes = (deps: CustomerDeps) => {
 
   routes.openapi(resetRoute, async (c) => {
     const ctx = await customerContext(c);
-    return c.json(await resetPassword(ctx, c.req.valid('json')), 200);
+    return c.json(await resetPassword(ctx, requestFacts(c), c.req.valid('json')), 200);
   });
 
   routes.openapi(logoutRoute, async (c) => {

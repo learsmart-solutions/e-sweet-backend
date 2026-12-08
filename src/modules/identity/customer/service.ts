@@ -51,7 +51,6 @@ export type CustomerContext = {
   secret: string;
   /** This request's own origin: the site or a preview alias. */
   baseURL: string;
-  googleClientId: string;
   rules: ProfileRules;
 };
 
@@ -61,6 +60,8 @@ export type RequestFacts = { ip: string; headers: Headers };
 export const RESEND_SECONDS = 45;
 const HOUR = 60 * 60;
 const HOURLY_LIMITS = { email: 5, ip: 20 } as const;
+/** Code checks (verify-email and reset-password together) per IP network an hour. */
+const CODE_CHECKS_PER_IP = 30;
 const VERIFY_OTP = 'email-verification';
 const RESET_OTP = 'forget-password';
 
@@ -75,12 +76,14 @@ const counterKeys = async (secret: string, email: string, ip: string) => {
   };
 };
 
-const authFor = async (ctx: CustomerContext, google?: { idToken: string; claims: GoogleClaims }) =>
+const authFor = async (
+  ctx: CustomerContext,
+  google?: { clientId: string; idToken: string; claims: GoogleClaims },
+) =>
   createCustomerAuth(ctx.db, {
     secret: ctx.secret,
     baseURL: ctx.baseURL,
     codeKey: await deriveSecret(ctx.secret, 'customer-codes'),
-    googleClientId: ctx.googleClientId,
     google,
   });
 
@@ -146,7 +149,12 @@ const issueAndSendCode = async (
   });
   await deleteWindow(ctx.db, triesCheck(input.purpose, input.emailKey).bucket, input.emailKey);
   try {
-    await sender.sendCode({ to: input.email, code, purpose: input.purpose });
+    await sender.sendCode({
+      to: input.email,
+      code,
+      purpose: input.purpose,
+      expiresInMinutes: CODE_MINUTES,
+    });
   } catch (error) {
     logger.error({
       event: 'email_code_send_failed',
@@ -249,16 +257,29 @@ export const resendCode = async (
 };
 
 /**
- * Counts this try before the code is checked, so tries sent at once each count: the 4th and later
- * are CODE_LOCKED without a check, and a wrong 3rd try cancels the code. Better Auth's own check is
- * atomic, so the right code sent twice at once works once.
+ * First the IP cap: at most 30 code checks an hour per IP network, verify and reset together, so
+ * one IP can't guess three times at many addresses. Over it, RATE_LIMITED before the email's tries
+ * are touched, so the owner's code is neither tried nor cancelled.
+ * Then counts this try before the code is checked, so tries sent at once each count: the 4th and
+ * later are CODE_LOCKED without a check, and a wrong 3rd try cancels the code. Better Auth's own
+ * check is atomic, so the right code sent twice at once works once.
  */
 const checkCode = async <T>(
   ctx: CustomerContext,
+  req: RequestFacts,
   input: { email: string; purpose: EmailCodePurpose },
   check: () => Promise<T>,
 ): Promise<T> => {
-  const emailKey = (await counterKeys(ctx.secret, input.email, '')).email;
+  const keys = await counterKeys(ctx.secret, input.email, req.ip);
+  await enforce(ctx.db, [
+    {
+      bucket: 'customer_code_check_ip',
+      key: keys.ip,
+      limit: CODE_CHECKS_PER_IP,
+      windowSeconds: HOUR,
+    },
+  ]);
+  const emailKey = keys.email;
   const tries = await countInWindow(ctx.db, triesCheck(input.purpose, emailKey));
   const lock = async () => {
     await deleteCode(ctx.db, otpType(input.purpose), input.email);
@@ -287,12 +308,16 @@ export const verifyEmail = async (
   input: { email: string; code: string },
 ): Promise<{ userId: string; setCookies: string[] }> => {
   const auth = await authFor(ctx);
-  const { headers, response } = await checkCode(ctx, { ...input, purpose: 'verify_email' }, () =>
-    auth.api.verifyEmailOTP({
-      body: { email: input.email, otp: input.code },
-      headers: req.headers,
-      returnHeaders: true,
-    }),
+  const { headers, response } = await checkCode(
+    ctx,
+    req,
+    { ...input, purpose: 'verify_email' },
+    () =>
+      auth.api.verifyEmailOTP({
+        body: { email: input.email, otp: input.code },
+        headers: req.headers,
+        returnHeaders: true,
+      }),
   );
   return { userId: response.user.id, setCookies: headers.getSetCookie() };
 };
@@ -355,10 +380,10 @@ export const logIn = async (
 export const googleSignIn = async (
   ctx: CustomerContext,
   req: RequestFacts,
-  verify: GoogleIdTokenVerifier,
+  google: { clientId: string; verify: GoogleIdTokenVerifier },
   input: { idToken: string },
 ): Promise<{ userId: string; setCookies: string[] }> => {
-  const verified = await verify(input.idToken).catch(() => null);
+  const verified = await google.verify(input.idToken).catch(() => null);
   if (!verified?.emailVerified) throw new AppError('INVALID_ID_TOKEN');
   const claims = { ...verified, email: verified.email.trim().toLowerCase() };
 
@@ -371,7 +396,7 @@ export const googleSignIn = async (
     return !locked;
   });
 
-  const auth = await authFor(ctx, { idToken: input.idToken, claims });
+  const auth = await authFor(ctx, { clientId: google.clientId, idToken: input.idToken, claims });
   try {
     const { headers, response } = await auth.api.signInSocial({
       body: { provider: 'google', idToken: { token: input.idToken } },
@@ -422,10 +447,11 @@ export const forgotPassword = async (
 /** The reset code sets the new password and ends every session. newPassword already validated. */
 export const resetPassword = async (
   ctx: CustomerContext,
+  req: RequestFacts,
   input: { email: string; code: string; newPassword: string },
 ): Promise<{ status: 'password_reset' }> => {
   const auth = await authFor(ctx);
-  await checkCode(ctx, { email: input.email, purpose: 'reset_password' }, () =>
+  await checkCode(ctx, req, { email: input.email, purpose: 'reset_password' }, () =>
     auth.api.resetPasswordEmailOTP({
       body: { email: input.email, otp: input.code, password: input.newPassword },
     }),
