@@ -75,8 +75,9 @@ const rows: Record<string, Row[]> = {
   ],
 };
 
-// Drinks need no pack, and sides go in the main dish's pack (to be confirmed with the owner).
-const NO_PACK = new Set(['drinks', 'sides']);
+// Drinks need no pack. Sides take a pack until the owner confirms whether they share the main
+// dish's pack, so a side-only order still pays for one.
+const NO_PACK = new Set(['drinks']);
 
 export const menuItems: ItemSeed[] = Object.entries(rows).flatMap(([categorySlug, list]) =>
   list.map(([slug, name, description, naira, badge], index) => ({
