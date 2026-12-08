@@ -5,6 +5,7 @@ export {
   createCategory,
   createMenuItem,
   getMenu,
+  itemsForPricing,
   listMenuForAdmin,
   markSoldOut,
   seedCatalog,
@@ -14,4 +15,4 @@ export {
   updateMenuItem,
   type AdminOptions,
 } from './service';
-export type { CategorySeed, ItemSeed } from './repo';
+export type { CategorySeed, ItemSeed, PricingRow } from './repo';

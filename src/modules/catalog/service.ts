@@ -24,6 +24,7 @@ import {
   insertMenuItem,
   listActiveMenuRows,
   listAllForAdmin,
+  listPricingRows,
   lockCategory,
   lockMenuItem,
   updateCategory as updateCategoryRow,
@@ -36,6 +37,7 @@ import {
   type MenuItemChanges,
   type MenuItemRow,
   type MenuRow,
+  type PricingRow,
 } from './repo';
 
 /**
@@ -68,6 +70,10 @@ export const buildMenu = (rows: readonly MenuRow[], today: string): Menu => {
 
 export const getMenu = async (db: Executor, clock: Clock): Promise<Menu> =>
   buildMenu(await listActiveMenuRows(db), lagosDate(clock.now()));
+
+/** Menu items by id, with what checkout needs to price them; unknown ids are left out. */
+export const itemsForPricing = (db: Executor, ids: readonly string[]): Promise<PricingRow[]> =>
+  listPricingRows(db, ids);
 
 /** Loads sample or launch menu data. Safe to run twice (upserts on slug). Used by db/seed only. */
 export const seedCatalog = async (

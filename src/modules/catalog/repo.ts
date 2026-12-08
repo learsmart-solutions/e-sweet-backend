@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../shared/tx';
 import { categories, menuItems } from './tables';
 
@@ -113,6 +113,38 @@ export const upsertItems = async (db: Executor, rows: readonly ItemSeed[]) => {
       },
     });
 };
+
+export type PricingRow = {
+  id: string;
+  name: string;
+  priceKobo: number;
+  needsPack: boolean;
+  soldOutOn: string | null;
+  listed: boolean;
+};
+
+/**
+ * The items with these ids, for pricing. listed is false when the item or its category is
+ * archived (the same rule as the public menu). Ids not on the menu are simply absent.
+ */
+export const listPricingRows = async (
+  db: Executor,
+  ids: readonly string[],
+): Promise<PricingRow[]> =>
+  ids.length === 0
+    ? []
+    : db
+        .select({
+          id: menuItems.id,
+          name: menuItems.name,
+          priceKobo: menuItems.priceKobo,
+          needsPack: menuItems.needsPack,
+          soldOutOn: menuItems.soldOutOn,
+          listed: sql<boolean>`(${menuItems.archivedAt} is null and ${categories.archivedAt} is null)`,
+        })
+        .from(menuItems)
+        .innerJoin(categories, eq(categories.id, menuItems.categoryId))
+        .where(inArray(menuItems.id, [...ids]));
 
 // Admin reads and writes. Writes take a Tx: they run only inside the service's transaction.
 

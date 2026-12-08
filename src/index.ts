@@ -3,6 +3,7 @@ import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
 import { adminMenuRoutes, menuRoutes } from './modules/catalog';
+import { checkoutRoutes } from './modules/checkout';
 import {
   customerRoutes,
   googleIdTokenVerifier,
@@ -12,9 +13,15 @@ import {
 } from './modules/identity';
 import { adminStoreRoutes, storeRoutes } from './modules/settings';
 import { googleClientIdOf, resendConfigOf } from './shared/config';
+import type { Clock } from './shared/time';
 
 /** Outside services the app talks to; tests pass fakes, the Worker uses the real ones. */
-export type AppDeps = { email?: EmailSender; google?: GoogleIdTokenVerifier };
+export type AppDeps = {
+  email?: EmailSender;
+  google?: GoogleIdTokenVerifier;
+  /** Tests fix the time (opening hours, sold out today); the Worker uses the system clock. */
+  clock?: Clock;
+};
 
 /** Builds the Worker's app. Tests build their own copies; the Worker uses the default export. */
 export const buildApp = (deps: AppDeps = {}) =>
@@ -32,6 +39,7 @@ export const buildApp = (deps: AppDeps = {}) =>
         google: (env) => deps.google ?? googleIdTokenVerifier(googleClientIdOf(env)),
       }),
     );
+    api.route('/', checkoutRoutes({ clock: deps.clock }));
   });
 
 const app = buildApp();
