@@ -797,13 +797,7 @@
                 "quantity": { "type": "integer" },
                 "lineTotalKobo": { "type": "integer" }
               },
-              "required": [
-                "menuItemId",
-                "name",
-                "unitPriceKobo",
-                "quantity",
-                "lineTotalKobo"
-              ]
+              "required": ["menuItemId", "name", "unitPriceKobo", "quantity", "lineTotalKobo"]
             }
           },
           "subtotalKobo": { "type": "integer" },
