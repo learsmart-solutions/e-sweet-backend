@@ -39,4 +39,10 @@ describe('isWithinHours (Lagos time)', () => {
     const lateOnly: OpeningHours = { ...hours, tue: { open: '00:00', close: '01:00' } };
     expect(isWithinHours(lateOnly, at('2026-12-07T23:30:00Z'))).toBe(true);
   });
+
+  it('a 24:00 close stays open through 23:59 and is closed from midnight', () => {
+    const lateClose: OpeningHours = { ...hours, mon: { open: '10:00', close: '24:00' } };
+    expect(isWithinHours(lateClose, at('2026-12-07T22:59:00Z'))).toBe(true); // Mon 23:59 Lagos
+    expect(isWithinHours(lateClose, at('2026-12-07T23:00:00Z'))).toBe(false); // Tue 00:00 Lagos
+  });
 });

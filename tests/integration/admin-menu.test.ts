@@ -92,6 +92,8 @@ const adminRoutes = async (): Promise<[string, string, unknown?][]> => {
     ['POST', `/admin/menu-items/${itemId}/restore`],
     ['PUT', `/admin/menu-items/${itemId}/sold-out`],
     ['DELETE', `/admin/menu-items/${itemId}/sold-out`],
+    ['GET', '/admin/store'],
+    ['PATCH', '/admin/store', { orderingPaused: true }],
   ];
 };
 
@@ -474,5 +476,125 @@ describe('audit and the change share one transaction', () => {
       );
       expect(rows[0]!.n).toBe(0);
     });
+  });
+});
+
+describe('store controls', () => {
+  it('pauses ordering, changes fees and hours; the public store reflects it at once', async () => {
+    const hours = {
+      sun: null,
+      mon: { open: '09:00', close: '20:00' },
+      tue: { open: '09:00', close: '20:00' },
+      wed: { open: '09:00', close: '20:00' },
+      thu: { open: '09:00', close: '20:00' },
+      fri: { open: '09:00', close: '22:00' },
+      sat: { open: '11:00', close: '22:00' },
+    };
+    const res = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: {
+        orderingPaused: true,
+        packUnitFeeKobo: 25000,
+        deliveryFeeKobo: 150000,
+        openingHours: hours,
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      orderingPaused: true,
+      packUnitFeeKobo: 25000,
+      deliveryFeeKobo: 150000,
+      openingHours: hours,
+    });
+
+    const store = (await (await client.call('GET', '/store')).json()) as Record<string, unknown>;
+    expect(store).toMatchObject({
+      paused: true,
+      open: false,
+      packUnitFeeKobo: 25000,
+      deliveryFeeKobo: 150000,
+    });
+
+    // The settings row always has id 1 and audit_log keeps rows from earlier runs: take this admin's.
+    const rows = (await auditRows('1')).filter((r) => r.actor_id === admin.id);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row).toMatchObject({ action: 'store_settings.updated', actor_id: admin.id });
+    expect(row!.before).toMatchObject({ orderingPaused: false });
+    expect(row!.after).toMatchObject({ orderingPaused: true, deliveryFeeKobo: 150000 });
+  });
+
+  // A full, valid week: tests change one day so only that day can be the reason for a refusal.
+  const week = {
+    sun: null,
+    mon: { open: '09:00', close: '20:00' },
+    tue: { open: '09:00', close: '20:00' },
+    wed: { open: '09:00', close: '20:00' },
+    thu: { open: '09:00', close: '20:00' },
+    fri: { open: '09:00', close: '20:00' },
+    sat: { open: '09:00', close: '20:00' },
+  };
+
+  it('refuses closing before opening on one day, naming that day, with a readable message', async () => {
+    const res = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: { ...week, mon: { open: '20:00', close: '09:00' } } },
+    });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      field: 'openingHours.mon',
+      message: 'Closing time must be after opening time.',
+    });
+  });
+
+  it('accepts 24:00 as a closing time (open until midnight), but not as an opening time', async () => {
+    const ok = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: { ...week, fri: { open: '18:00', close: '24:00' } } },
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ openingHours: { fri: { close: '24:00' } } });
+
+    const bad = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: { ...week, fri: { open: '24:00', close: '24:00' } } },
+    });
+    expect(bad.status).toBe(422);
+    expect(await errorOf(bad)).toMatchObject({ field: 'openingHours.fri.open' });
+  });
+
+  it('lets an admin replace stored hours that no longer parse, and audits the old value as stored', async () => {
+    const damaged = { mon: 'nonsense' };
+    await conn.client.query('update store_settings set opening_hours = $1', [
+      JSON.stringify(damaged),
+    ]);
+    const res = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { openingHours: week },
+    });
+    expect(res.status).toBe(200);
+    const rows = (await auditRows('1')).filter((r) => r.actor_id === admin.id);
+    expect(rows.at(-1)!.before).toMatchObject({ openingHours: damaged });
+    expect(rows.at(-1)!.after).toMatchObject({ openingHours: week });
+  });
+
+  it.each([
+    ['a fractional fee', { deliveryFeeKobo: 100.5 }],
+    ['a negative fee', { packUnitFeeKobo: -100 }],
+    ['an empty change', {}],
+  ])('refuses %s with 422 and changes nothing', async (_label, body) => {
+    const res = await client.call('PATCH', '/admin/store', { cookie: adminCookie, body });
+    expect(res.status).toBe(422);
+    const { rows } = await conn.client.query(
+      'select ordering_paused, pack_unit_fee_kobo::int as pack from store_settings',
+    );
+    expect(rows[0].ordering_paused).toBe(false);
+    expect(rows[0].pack).not.toBe(-100);
+  });
+
+  it('sends no-store on admin answers', async () => {
+    const res = await client.call('GET', '/admin/store', { cookie: adminCookie });
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
   });
 });
