@@ -50,6 +50,9 @@ const app = createApp((api) => {
   api.get('/throw/field', () => {
     throw new AppError('PHONE_TAKEN', { field: 'phone' });
   });
+  api.get('/throw/retry', () => {
+    throw new AppError('RATE_LIMITED', { retryAfter: 12.2 });
+  });
   api.get('/throw/string', () => {
     throw 'x';
   });
@@ -121,6 +124,15 @@ describe('error shape', () => {
 
     expect(res.status).toBe(409);
     expect(body.error).toMatchObject({ code: 'PHONE_TAKEN', field: 'phone' });
+  });
+
+  it('sends Retry-After in whole seconds when the service gives one, and not otherwise', async () => {
+    const { res } = await call('/api/throw/retry');
+    expect(res.status).toBe(429);
+    expect(res.headers.get('Retry-After')).toBe('13');
+
+    const plain = await call('/api/throw/app/RATE_LIMITED');
+    expect(plain.res.headers.get('Retry-After')).toBeNull();
   });
 
   it.each(['string', 'null'])('turns a thrown %s into INTERNAL_ERROR', async (kind) => {

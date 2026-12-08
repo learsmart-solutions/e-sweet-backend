@@ -11,6 +11,11 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "__Host-esweet_staff_session"
+      },
+      "customerSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-esweet_session"
       }
     },
     "schemas": {
@@ -202,8 +207,9 @@
           },
           "close": {
             "type": "string",
-            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-            "example": "21:00"
+            "pattern": "^(([01]\\d|2[0-3]):[0-5]\\d|24:00)$",
+            "example": "21:00",
+            "description": "Lagos time, HH:MM. 24:00 means midnight."
           }
         },
         "required": ["open", "close"],
@@ -492,6 +498,170 @@
               "sat": { "$ref": "#/components/schemas/DayHours" }
             },
             "required": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CodeSent": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["verification_required", "code_sent"]
+          },
+          "resendAvailableInSeconds": { "type": "integer" }
+        },
+        "required": ["status", "resendAvailableInSeconds"]
+      },
+      "CustomerSignup": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "password": { "type": "string", "minLength": 8, "maxLength": 128 }
+        },
+        "required": ["email", "password"],
+        "additionalProperties": false
+      },
+      "AuthResult": {
+        "type": "object",
+        "properties": { "user": { "$ref": "#/components/schemas/Customer" } },
+        "required": ["user"]
+      },
+      "Customer": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "email": { "type": "string" },
+          "emailVerified": { "type": "boolean" },
+          "firstName": { "type": ["string", "null"] },
+          "lastName": { "type": ["string", "null"] },
+          "phone": {
+            "type": ["string", "null"],
+            "description": "Normalised +234..., or null."
+          },
+          "phoneVerified": { "type": "boolean" },
+          "providers": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["password", "google"] }
+          },
+          "referralCodeSet": { "type": "boolean" },
+          "prefill": {
+            "type": ["object", "null"],
+            "properties": {
+              "firstName": { "type": ["string", "null"] },
+              "lastName": { "type": ["string", "null"] }
+            },
+            "required": ["firstName", "lastName"],
+            "description": "Names from Google to pre-fill the profile screen; null otherwise."
+          },
+          "profile": { "$ref": "#/components/schemas/ProfileStatus" }
+        },
+        "required": [
+          "id",
+          "email",
+          "emailVerified",
+          "firstName",
+          "lastName",
+          "phone",
+          "phoneVerified",
+          "providers",
+          "referralCodeSet",
+          "prefill",
+          "profile"
+        ]
+      },
+      "ProfileStatus": {
+        "type": "object",
+        "properties": {
+          "complete": { "type": "boolean" },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["firstName", "lastName", "phone", "phoneVerified"]
+            }
+          },
+          "nextStep": {
+            "type": "string",
+            "enum": ["complete_profile", "verify_phone", "none"]
+          }
+        },
+        "required": ["complete", "missing", "nextStep"],
+        "description": "Complete when both names and a phone are set. phoneVerified and verify_phone appear only while a verified phone is required (REQUIRE_PHONE_VERIFIED)."
+      },
+      "VerifyEmailRequest": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "code": { "type": "string", "pattern": "^\\d{6}$" }
+        },
+        "required": ["email", "code"],
+        "additionalProperties": false
+      },
+      "EmailOnlyRequest": {
+        "type": "object",
+        "properties": { "email": { "type": "string" } },
+        "required": ["email"],
+        "additionalProperties": false
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "required": ["email", "password"],
+        "additionalProperties": false
+      },
+      "GoogleSignInRequest": {
+        "type": "object",
+        "properties": {
+          "idToken": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        },
+        "required": ["idToken"],
+        "additionalProperties": false
+      },
+      "PasswordReset": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["password_reset"] }
+        },
+        "required": ["status"]
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "code": { "type": "string", "pattern": "^\\d{6}$" },
+          "newPassword": { "type": "string", "minLength": 8, "maxLength": 128 }
+        },
+        "required": ["email", "code", "newPassword"],
+        "additionalProperties": false
+      },
+      "MePatch": {
+        "type": "object",
+        "properties": {
+          "firstName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}' .-]*$/u"
+          },
+          "lastName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}' .-]*$/u"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "A Nigerian mobile number, e.g. 0803... or +234803..."
+          },
+          "referralCode": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Another customer's code, shaped ABC-12X. Settable once."
           }
         },
         "additionalProperties": false
@@ -1584,6 +1754,490 @@
           },
           "422": {
             "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/signup": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Create an email and password account and email a 6-digit code (no session yet)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CustomerSignup" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account created (or an unverified one replaced); code sent.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CodeSent" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "EMAIL_TAKEN: a verified account with a password. USE_GOOGLE: it signs in with Google.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the email could not be sent; resend later.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/verify-email": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Enter the emailed code: verifies the email and signs in",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/VerifyEmailRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; the session is in an httpOnly cookie.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthResult" }
+              }
+            }
+          },
+          "400": {
+            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/resend-code": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Email a new verification code (the same answer for any email)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmailOnlyRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A code was sent if the email has an unverified account.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CodeSent" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Sign in with email and password",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; the session is in an httpOnly cookie.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthResult" }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_CREDENTIALS: unknown email or wrong password (same answer).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "EMAIL_NOT_VERIFIED (right password), or FORBIDDEN (origin).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "USE_GOOGLE: this account signs in with Google.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/google": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Sign in with a Google ID token (new accounts are created)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GoogleSignInRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; new accounts get Google names in prefill.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthResult" }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_ID_TOKEN: not valid, or Google has not verified the email.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/forgot-password": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Email a password reset code (the same answer for any email)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmailOnlyRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A code was sent if the email has a password account.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CodeSent" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Set a new password with the emailed code; ends every session",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResetPasswordRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed; sign in with it.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PasswordReset" }
+              }
+            }
+          },
+          "400": {
+            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "End the session and clear the cookie",
+        "security": [{ "customerSession": [] }],
+        "responses": {
+          "204": {
+            "description": "Signed out (also when there was no session)."
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "tags": ["Customer profile"],
+        "summary": "The signed-in customer and what their profile still needs",
+        "security": [{ "customerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Customer" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["Customer profile"],
+        "summary": "Set first name, last name, phone and (once) a referral code",
+        "security": [{ "customerSession": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MePatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated customer.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Customer" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "PHONE_TAKEN (verified on another account) or REFERRAL_CODE_LOCKED.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, INVALID_PHONE or REFERRAL_CODE_INVALID.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

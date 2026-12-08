@@ -1,5 +1,5 @@
 // Public surface of the identity module. Other modules import only from this file.
-export { INVITABLE_ROLES, STAFF_ROLES, type InvitableRole, type StaffRole } from './tables';
+export { INVITABLE_ROLES, STAFF_ROLES, type InvitableRole, type StaffRole } from './staff/tables';
 export {
   authenticate,
   cleanUpSignInCounters,
@@ -7,7 +7,7 @@ export {
   type AuthContext,
   type NewAdmin,
   type Staff,
-} from './service';
+} from './staff/service';
 export {
   adminOnly,
   noStore,
@@ -15,5 +15,14 @@ export {
   requireStaff,
   staffActor,
   staffAuthContext,
-} from './middleware';
-export { staffRoutes } from './routes';
+} from './staff/middleware';
+export { staffRoutes } from './staff/routes';
+export { customerRoutes, type CustomerDeps } from './customer/routes';
+export { requireCompleteProfile, requireCustomer } from './customer/middleware';
+export { cleanUpCustomerCounters, type Customer } from './customer/service';
+export type { EmailCodeMessage, EmailCodePurpose, EmailSender } from './customer/email';
+export {
+  googleIdTokenVerifier,
+  type GoogleClaims,
+  type GoogleIdTokenVerifier,
+} from './customer/google';

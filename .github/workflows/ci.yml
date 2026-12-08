@@ -37,8 +37,8 @@ jobs:
 
       - name: Migrations match the schema
         run: |
-          if ! ls src/modules/*/tables.ts >/dev/null 2>&1; then
-            echo "No src/modules/*/tables.ts yet; nothing to compare."
+          if [ -z "$(find src/modules -name tables.ts)" ]; then
+            echo "No tables.ts under src/modules yet; nothing to compare."
             exit 0
           fi
           npm run db:generate

@@ -4,7 +4,9 @@
       "name": "no-module-internals",
       "comment": "A module may use another module only through its index.ts (see Project structure in the README).",
       "severity": "error",
-      "from": { "path": "^src/modules/([^/]+)/" },
+      "from": {
+        "path": "^src/modules/([^/]+)/"
+      },
       "to": {
         "path": "^src/modules/[^/]+/",
         "pathNot": ["^src/modules/$1/", "^src/modules/[^/]+/index[.]ts$"]
@@ -14,7 +16,10 @@
       "name": "no-module-internals-from-outside",
       "comment": "Code outside src/modules (http, jobs, adapters, index.ts) also uses a module only through its index.ts.",
       "severity": "error",
-      "from": { "path": "^src/", "pathNot": "^src/modules/" },
+      "from": {
+        "path": "^src/",
+        "pathNot": "^src/modules/"
+      },
       "to": {
         "path": "^src/modules/[^/]+/",
         "pathNot": "^src/modules/[^/]+/index[.]ts$"
@@ -24,20 +29,74 @@
       "name": "shared-has-no-dependencies",
       "comment": "shared/ has no business rules and imports nothing from modules/, http/, adapters/ or jobs/.",
       "severity": "error",
-      "from": { "path": "^src/shared/" },
-      "to": { "path": "^src/(modules|http|adapters|jobs)/" }
+      "from": {
+        "path": "^src/shared/"
+      },
+      "to": {
+        "path": "^src/(modules|http|adapters|jobs)/"
+      }
+    },
+    {
+      "name": "controllers-call-services",
+      "comment": "Layers: a controller (routes.ts) parses with its DTOs and calls a service. It never touches a repository (repo.ts) or the tables (tables.ts) directly.",
+      "severity": "error",
+      "from": {
+        "path": "(^|/)routes[.]ts$"
+      },
+      "to": {
+        "path": "^src/modules/.*(^|/)(repo|tables)[.]ts$"
+      }
+    },
+    {
+      "name": "repositories-hold-no-rules",
+      "comment": "Layers: a repository (repo.ts) only reads and writes its module's tables. It never calls a service or a controller.",
+      "severity": "error",
+      "from": {
+        "path": "(^|/)repo[.]ts$"
+      },
+      "to": {
+        "path": "(^|/)(service|routes)[.]ts$"
+      }
+    },
+    {
+      "name": "services-know-no-http",
+      "comment": "Layers: a service (service.ts) holds the business rules and knows nothing of HTTP: no controllers, no src/http.",
+      "severity": "error",
+      "from": {
+        "path": "(^|/)service[.]ts$"
+      },
+      "to": {
+        "path": "((^|/)routes[.]ts$|^src/http/)"
+      }
+    },
+    {
+      "name": "dtos-are-shapes-only",
+      "comment": "Layers: DTOs (schemas.ts) describe request and response shapes. They never call a service, a repository or a controller.",
+      "severity": "error",
+      "from": {
+        "path": "(^|/)schemas[.]ts$"
+      },
+      "to": {
+        "path": "(^|/)(service|repo|routes)[.]ts$"
+      }
     },
     {
       "name": "no-circular",
       "comment": "No import cycles, type-only imports included: a cycle forces lazy workarounds and breaks module load order.",
       "severity": "error",
       "from": {},
-      "to": { "circular": true }
+      "to": {
+        "circular": true
+      }
     }
   ],
   "options": {
-    "doNotFollow": { "path": "node_modules" },
+    "doNotFollow": {
+      "path": "node_modules"
+    },
     "tsPreCompilationDeps": true,
-    "tsConfig": { "fileName": "tsconfig.json" }
+    "tsConfig": {
+      "fileName": "tsconfig.json"
+    }
   }
 }

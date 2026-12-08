@@ -1,12 +1,12 @@
 import type { z } from '@hono/zod-openapi';
 import { isAPIError } from 'better-auth/api';
-import { record } from '../audit';
-import type { Db } from '../../shared/db';
-import { AppError } from '../../shared/errors';
-import { logger } from '../../shared/logger';
-import { withTx } from '../../shared/tx';
+import { record } from '../../audit';
+import type { Db } from '../../../shared/db';
+import { AppError } from '../../../shared/errors';
+import { logger } from '../../../shared/logger';
+import { withTx } from '../../../shared/tx';
 import { createStaffAuth } from './auth';
-import { hashPassword } from './password';
+import { hashPassword } from '../common/password';
 import {
   SIGN_IN_LIMITS,
   countSignInAttempt,
@@ -23,10 +23,10 @@ import {
   staffEmailExists,
   touchSession,
 } from './repo';
-import { emailSchema, passwordSchema } from './schemas';
-import { rateLimitNetwork } from './network';
+import { emailSchema, passwordSchema } from '../common/schemas';
+import { rateLimitNetwork } from '../common/network';
 import { INVITABLE_ROLES, type InvitableRole, type StaffRole } from './tables';
-import { deriveSecret, hashToken, keyedHash, newInviteToken } from './tokens';
+import { deriveSecret, hashToken, keyedHash, newInviteToken } from '../common/tokens';
 
 export type Staff = { id: string; name: string; email: string; role: StaffRole };
 

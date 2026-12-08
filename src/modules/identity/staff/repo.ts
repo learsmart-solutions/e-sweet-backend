@@ -1,5 +1,5 @@
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
-import type { Executor, Tx } from '../../shared/tx';
+import type { Executor, Tx } from '../../../shared/tx';
 import {
   staffAccounts,
   staffInvites,
@@ -50,11 +50,14 @@ export const forgiveSignIn = async (
      where bucket = ${IP_BUCKET} and key = ${keys.ip}`);
 };
 
-/** Windows that ended are never read again: deleting them caps the table's size. */
+/**
+ * Staff windows that ended are never read again: deleting them caps the table's size. Only staff
+ * buckets: customer windows are up to an hour long and are cleaned up by the customer job.
+ */
 export const deleteExpiredSignInWindows = async (exec: Executor): Promise<number> => {
-  const result = await exec.execute(
-    sql`delete from auth_rate_limits where window_started_at <= now() - ${WINDOW}`,
-  );
+  const result = await exec.execute(sql`
+    delete from auth_rate_limits
+     where bucket in (${EMAIL_BUCKET}, ${IP_BUCKET}) and window_started_at <= now() - ${WINDOW}`);
   return result.rowCount ?? 0;
 };
 

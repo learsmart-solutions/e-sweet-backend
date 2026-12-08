@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, appEnvOf, authSecretOf, databaseUrlOf, loadConfig } from './config';
+import {
+  ConfigError,
+  appEnvOf,
+  authSecretOf,
+  databaseUrlOf,
+  loadConfig,
+  requirePhoneVerifiedOf,
+  resendConfigOf,
+} from './config';
 
 const SECRET_URL = 'postgres://app_user:s3cret-pass@db.internal:5432/esweet';
 // A made-up value of the right length; not a real secret.
@@ -81,4 +89,59 @@ describe('config', () => {
       /s3cret|app_user|db\.internal/,
     );
   });
+});
+
+describe('requirePhoneVerifiedOf (business setting, default off)', () => {
+  it('is false when not set, and reads "true" and "false"', () => {
+    expect(requirePhoneVerifiedOf({})).toBe(false);
+    expect(requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: 'false' })).toBe(false);
+    expect(requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: 'true' })).toBe(true);
+  });
+
+  it.each(['yes', '1', 'TRUE ', ''])('refuses %j as invalid rather than guessing', (value) => {
+    const error = failure(() => requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: value }));
+    expect(error.key).toBe('REQUIRE_PHONE_VERIFIED');
+    expect(error.problem).toBe('invalid');
+  });
+});
+
+describe('resendConfigOf', () => {
+  // Made-up values; not a real key.
+  const RESEND_KEY = 're_not_a_real_key';
+  const full = {
+    RESEND_API_KEY: RESEND_KEY,
+    EMAIL_FROM: "e'sweet <codes@esweet.test>",
+    EMAIL_REPLY_TO: 'support@esweet.test',
+  };
+
+  it('reads the key, the From address and the Reply-To address', () => {
+    expect(resendConfigOf(full)).toEqual({
+      apiKey: RESEND_KEY,
+      from: "e'sweet <codes@esweet.test>",
+      replyTo: 'support@esweet.test',
+    });
+  });
+
+  it.each(['RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_REPLY_TO'] as const)(
+    'names %s when it is missing or empty, without any value in the error',
+    (key) => {
+      for (const value of [undefined, '']) {
+        const error = failure(() => resendConfigOf({ ...full, [key]: value }));
+        expect(error.key).toBe(key);
+        expect(error.problem).toBe('missing');
+        expect(JSON.stringify({ message: error.message, stack: error.stack })).not.toContain(
+          RESEND_KEY,
+        );
+      }
+    },
+  );
+
+  it.each(['RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_REPLY_TO'] as const)(
+    'refuses a %s that is not a string',
+    (key) => {
+      const error = failure(() => resendConfigOf({ ...full, [key]: 42 }));
+      expect(error.key).toBe(key);
+      expect(error.problem).toBe('invalid');
+    },
+  );
 });

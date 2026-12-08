@@ -1,6 +1,6 @@
 import { createRoute } from '@hono/zod-openapi';
-import { csrf } from '../../http/csrf';
-import { createRouter, errorResponse, jsonBody } from '../../http/openapi';
+import { csrf } from '../../../http/csrf';
+import { createRouter, errorResponse, jsonBody } from '../../../http/openapi';
 import { SESSION_COOKIE } from './auth';
 import { requireRole, requireStaff, staffAuthContext } from './middleware';
 import { AcceptInviteBody, InviteBody, InviteResponse, SignInBody, StaffResponse } from './schemas';

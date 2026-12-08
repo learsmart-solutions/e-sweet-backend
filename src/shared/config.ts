@@ -15,7 +15,16 @@ export type Config = {
 };
 
 /** Every key the Worker reads. Also the only values the logger accepts for configKey. */
-export const CONFIG_KEYS = ['APP_ENV', 'HYPERDRIVE', 'BETTER_AUTH_SECRET'] as const;
+export const CONFIG_KEYS = [
+  'APP_ENV',
+  'HYPERDRIVE',
+  'BETTER_AUTH_SECRET',
+  'REQUIRE_PHONE_VERIFIED',
+  'GOOGLE_CLIENT_ID',
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
+  'EMAIL_REPLY_TO',
+] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
 export class ConfigError extends Error {
@@ -64,3 +73,37 @@ export const loadConfig = (env: unknown): Config => ({
   databaseUrl: databaseUrlOf(env),
   authSecret: authSecretOf(env),
 });
+
+/**
+ * Whether checkout and addresses need a verified phone (not just a phone). A business rule under
+ * review: off unless set to exactly "true". Anything but "true" or "false" throws.
+ */
+export const requirePhoneVerifiedOf = (env: unknown): boolean => {
+  const value = read(env, 'REQUIRE_PHONE_VERIFIED');
+  if (value === undefined) return false;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new ConfigError('REQUIRE_PHONE_VERIFIED', 'invalid');
+};
+
+/** The Google OAuth client ID (public, not a secret): the audience every ID token must name. */
+export const googleClientIdOf = (env: unknown): string => {
+  const value = read(env, 'GOOGLE_CLIENT_ID');
+  if (value === undefined || value === '') throw new ConfigError('GOOGLE_CLIENT_ID', 'missing');
+  if (typeof value !== 'string') throw new ConfigError('GOOGLE_CLIENT_ID', 'invalid');
+  return value;
+};
+
+/** Resend's API key (a secret), and the From and Reply-To addresses for code emails. */
+export const resendConfigOf = (env: unknown): { apiKey: string; from: string; replyTo: string } => {
+  const apiKey = read(env, 'RESEND_API_KEY');
+  if (apiKey === undefined || apiKey === '') throw new ConfigError('RESEND_API_KEY', 'missing');
+  if (typeof apiKey !== 'string') throw new ConfigError('RESEND_API_KEY', 'invalid');
+  const from = read(env, 'EMAIL_FROM');
+  if (from === undefined || from === '') throw new ConfigError('EMAIL_FROM', 'missing');
+  if (typeof from !== 'string') throw new ConfigError('EMAIL_FROM', 'invalid');
+  const replyTo = read(env, 'EMAIL_REPLY_TO');
+  if (replyTo === undefined || replyTo === '') throw new ConfigError('EMAIL_REPLY_TO', 'missing');
+  if (typeof replyTo !== 'string') throw new ConfigError('EMAIL_REPLY_TO', 'invalid');
+  return { apiKey, from, replyTo };
+};

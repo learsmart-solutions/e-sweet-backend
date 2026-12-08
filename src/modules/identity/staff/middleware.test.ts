@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createApp } from '../../http/app';
+import { createApp } from '../../../http/app';
 import { requireRole } from './middleware';
 import type { Staff } from './service';
 

@@ -1,9 +1,9 @@
 import type { Context, MiddlewareHandler } from 'hono';
-import { csrf } from '../../http/csrf';
-import type { AppEnv } from '../../http/openapi';
-import type { AuditActor } from '../audit';
-import { authSecretOf } from '../../shared/config';
-import { AppError } from '../../shared/errors';
+import { csrf } from '../../../http/csrf';
+import type { AppEnv } from '../../../http/openapi';
+import type { AuditActor } from '../../audit';
+import { authSecretOf } from '../../../shared/config';
+import { AppError } from '../../../shared/errors';
 import { authenticate, type AuthContext, type Staff } from './service';
 import type { StaffRole } from './tables';
 

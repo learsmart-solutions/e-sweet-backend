@@ -1,4 +1,4 @@
-import { cleanUpSignInCounters } from '../modules/identity';
+import { cleanUpCustomerCounters, cleanUpSignInCounters } from '../modules/identity';
 import { databaseUrlOf } from '../shared/config';
 import { createRequestDb, type Db } from '../shared/db';
 import { errorFacts } from '../shared/errors';
@@ -10,7 +10,10 @@ export const DAILY_CRON = '30 2 * * *';
 type Job = { name: string; run: (db: Db) => Promise<number> };
 
 const JOBS: Record<string, readonly Job[]> = {
-  [DAILY_CRON]: [{ name: 'clean_up_sign_in_counters', run: cleanUpSignInCounters }],
+  [DAILY_CRON]: [
+    { name: 'clean_up_sign_in_counters', run: cleanUpSignInCounters },
+    { name: 'clean_up_customer_counters', run: cleanUpCustomerCounters },
+  ],
 };
 
 /**
