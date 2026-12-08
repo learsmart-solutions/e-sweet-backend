@@ -19,9 +19,8 @@ import { testDatabaseUrl } from './database-url';
  */
 
 export const ORIGIN = 'https://esweet.test';
-/** A preview deployment's origin, listed in ALLOWED_ORIGINS like the site's own. */
+/** A preview deployment's origin: writes work there only from that same origin. */
 export const PREVIEW_ORIGIN = 'https://pr-42.esweet-web.pages.dev';
-export const ALLOWED_ORIGINS = `${ORIGIN},${PREVIEW_ORIGIN}`;
 export const CUSTOMER_COOKIE = '__Host-esweet_session';
 export const PASSWORD = 'Jollof#2026';
 export const NEW_PASSWORD = 'Suya#Night9';
@@ -33,7 +32,6 @@ const baseEnv = {
   // A throwaway signing key for this test run, made fresh each time. Not a real secret.
   BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
   GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-  ALLOWED_ORIGINS,
   // The business setting under review with Heritage: false until he decides.
   REQUIRE_PHONE_VERIFIED: 'false',
 };
@@ -155,8 +153,12 @@ export const customerClient = (
       call('POST', '/auth/google', { ...options, body: { idToken } }),
     forgotPassword: (email: string, options: CallOptions = {}) =>
       call('POST', '/auth/forgot-password', { ...options, body: { email } }),
-    resetPassword: (email: string, code: string, newPassword = NEW_PASSWORD) =>
-      call('POST', '/auth/reset-password', { body: { email, code, newPassword } }),
+    resetPassword: (
+      email: string,
+      code: string,
+      newPassword = NEW_PASSWORD,
+      options: CallOptions = {},
+    ) => call('POST', '/auth/reset-password', { ...options, body: { email, code, newPassword } }),
     logout: (cookie: string, options: CallOptions = {}) =>
       call('POST', '/auth/logout', { ...options, cookie }),
     me: (cookie: string) => call('GET', '/me', { cookie }),

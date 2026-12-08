@@ -213,7 +213,11 @@ export const orders = pgTable(
   ],
 );
 
-/** A copy of each line as it was when the order was placed. */
+/**
+ * A copy of each line as it was when the order was placed. The key is (order_id, menu_item_id),
+ * so an item appears once per order and the client merges repeated lines. When items get options
+ * (extra meat, spice level), the same item can sit on two lines and this key has to change.
+ */
 export const orderItems = pgTable(
   'order_items',
   {
@@ -276,6 +280,8 @@ export const orderEvents = pgTable(
 /**
  * One row. Every status change increments it inside its transaction, so a kitchen board polling
  * with version N never misses a change. The migration inserts the row.
+ * Because it is one row, status changes queue behind each other until the one before commits.
+ * That is fine for one kitchen; with several branches, give each branch its own row.
  */
 export const orderFeed = pgTable(
   'order_feed',

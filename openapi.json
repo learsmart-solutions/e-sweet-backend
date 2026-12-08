@@ -209,8 +209,9 @@
           },
           "close": {
             "type": "string",
-            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-            "example": "21:00"
+            "pattern": "^(([01]\\d|2[0-3]):[0-5]\\d|24:00)$",
+            "example": "21:00",
+            "description": "Lagos time, HH:MM. 24:00 means midnight."
           }
         },
         "required": ["open", "close"],
@@ -452,6 +453,67 @@
           "needsPack": {
             "type": "boolean",
             "description": "Whether each portion is charged a take-away pack. False for drinks, and for sides that go in the main dish’s pack."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminStoreSettings": {
+        "type": "object",
+        "properties": {
+          "orderingPaused": { "type": "boolean" },
+          "packUnitFeeKobo": { "type": "integer" },
+          "deliveryFeeKobo": { "type": "integer" },
+          "openingHours": {
+            "type": "object",
+            "properties": {
+              "sun": { "$ref": "#/components/schemas/DayHours" },
+              "mon": { "$ref": "#/components/schemas/DayHours" },
+              "tue": { "$ref": "#/components/schemas/DayHours" },
+              "wed": { "$ref": "#/components/schemas/DayHours" },
+              "thu": { "$ref": "#/components/schemas/DayHours" },
+              "fri": { "$ref": "#/components/schemas/DayHours" },
+              "sat": { "$ref": "#/components/schemas/DayHours" }
+            },
+            "required": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+          },
+          "timezone": { "type": "string", "enum": ["Africa/Lagos"] }
+        },
+        "required": [
+          "orderingPaused",
+          "packUnitFeeKobo",
+          "deliveryFeeKobo",
+          "openingHours",
+          "timezone"
+        ]
+      },
+      "StorePatch": {
+        "type": "object",
+        "properties": {
+          "orderingPaused": { "type": "boolean" },
+          "packUnitFeeKobo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "Integer kobo: ₦1,000 is 100000."
+          },
+          "deliveryFeeKobo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "Integer kobo: ₦1,000 is 100000."
+          },
+          "openingHours": {
+            "type": "object",
+            "properties": {
+              "sun": { "$ref": "#/components/schemas/DayHours" },
+              "mon": { "$ref": "#/components/schemas/DayHours" },
+              "tue": { "$ref": "#/components/schemas/DayHours" },
+              "wed": { "$ref": "#/components/schemas/DayHours" },
+              "thu": { "$ref": "#/components/schemas/DayHours" },
+              "fri": { "$ref": "#/components/schemas/DayHours" },
+              "sat": { "$ref": "#/components/schemas/DayHours" }
+            },
+            "required": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
           }
         },
         "additionalProperties": false
@@ -1995,6 +2057,86 @@
         }
       }
     },
+    "/api/admin/store": {
+      "get": {
+        "tags": ["Admin: store"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Store settings as staff edit them",
+        "responses": {
+          "200": {
+            "description": "The settings.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AdminStoreSettings" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["Admin: store"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Pause ordering, change fees or replace the opening hours",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/StorePatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed. The public /store reflects it at once.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AdminStoreSettings" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/signup": {
       "post": {
         "tags": ["Customer sign-in"],
@@ -2098,6 +2240,14 @@
           },
           "422": {
             "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -2354,6 +2504,14 @@
           },
           "422": {
             "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

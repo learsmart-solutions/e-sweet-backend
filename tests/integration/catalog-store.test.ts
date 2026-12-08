@@ -32,18 +32,18 @@ afterAll(async () => {
 });
 
 describe('seed', () => {
-  it('charges no pack for drinks and sides (sides go in the main dish’s pack)', async () => {
+  it('charges a pack for everything except drinks', async () => {
     const { rows } = await conn.client.query(
-      `select c.slug, bool_or(i.needs_pack) as any_pack
+      `select c.slug, bool_and(i.needs_pack) as all_pack, bool_or(i.needs_pack) as any_pack
          from menu_items i join categories c on c.id = i.category_id
         group by c.slug order by c.slug`,
     );
-    expect(Object.fromEntries(rows.map((r) => [r.slug, r.any_pack]))).toEqual({
-      drinks: false,
-      'grills-protein': true,
-      'rice-dishes': true,
-      sides: false,
-      'soups-swallow': true,
+    expect(Object.fromEntries(rows.map((r) => [r.slug, [r.all_pack, r.any_pack]]))).toEqual({
+      drinks: [false, false],
+      'grills-protein': [true, true],
+      'rice-dishes': [true, true],
+      sides: [true, true],
+      'soups-swallow': [true, true],
     });
   });
 
