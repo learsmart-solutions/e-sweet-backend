@@ -12,7 +12,7 @@ import {
   type GoogleIdTokenVerifier,
 } from './modules/identity';
 import { orderRoutes } from './modules/orders';
-import { storeRoutes } from './modules/settings';
+import { adminStoreRoutes, storeRoutes } from './modules/settings';
 import { googleClientIdOf, resendConfigOf } from './shared/config';
 import type { Clock } from './shared/time';
 
@@ -32,6 +32,7 @@ export const buildApp = (deps: AppDeps = {}) =>
     api.route('/', storeRoutes());
     api.route('/staff', staffRoutes());
     api.route('/admin', adminMenuRoutes());
+    api.route('/admin', adminStoreRoutes());
     api.route(
       '/',
       customerRoutes({

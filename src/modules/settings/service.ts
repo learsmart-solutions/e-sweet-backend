@@ -1,8 +1,26 @@
+import * as audit from '../audit';
+import type { AuditActor } from '../audit';
 import { AppError } from '../../shared/errors';
+import { kobo } from '../../shared/money';
 import { lagosWeekdayAndMinutes, type Clock } from '../../shared/time';
-import type { Executor } from '../../shared/tx';
-import { getStoreSettings, putSampleSettingsIfUntouched } from './repo';
-import { OpeningHoursSchema, timeToMinutes, type OpeningHours, type Store } from './schemas';
+import { withTx, type Executor } from '../../shared/tx';
+import {
+  getStoreSettings,
+  lockStoreSettings,
+  putSampleSettingsIfUntouched,
+  updateStoreSettingsRow,
+  type SettingsChanges,
+  type StoreSettingsRow,
+} from './repo';
+import {
+  OpeningHoursSchema,
+  StorePatchBody,
+  timeToMinutes,
+  type AdminStoreSettings,
+  type OpeningHours,
+  type Store,
+  type StorePatch,
+} from './schemas';
 
 /** Open from the opening minute (inclusive) to the closing minute (exclusive). */
 export const isWithinHours = (hours: OpeningHours, instant: Date): boolean => {
@@ -45,5 +63,70 @@ export const seedStoreSettings = async (
     ...data,
     openingHours: OpeningHoursSchema.parse(data.openingHours),
     orderingPaused: false,
+  });
+};
+
+// ---- Admin ----
+
+const toAdminSettings = (row: StoreSettingsRow): AdminStoreSettings => ({
+  orderingPaused: row.orderingPaused,
+  packUnitFeeKobo: row.packUnitFeeKobo,
+  deliveryFeeKobo: row.deliveryFeeKobo,
+  openingHours: OpeningHoursSchema.parse(row.openingHours),
+  timezone: 'Africa/Lagos',
+});
+
+/**
+ * The before snapshot for the audit row. Stored hours that no longer parse are kept as they are,
+ * so an admin can still replace them instead of getting a 500.
+ */
+const auditSnapshot = (row: StoreSettingsRow): Record<string, unknown> => {
+  const hours = OpeningHoursSchema.safeParse(row.openingHours);
+  return {
+    orderingPaused: row.orderingPaused,
+    packUnitFeeKobo: row.packUnitFeeKobo,
+    deliveryFeeKobo: row.deliveryFeeKobo,
+    openingHours: hours.success ? hours.data : row.openingHours,
+    timezone: 'Africa/Lagos',
+  };
+};
+
+export const getStoreSettingsForAdmin = async (db: Executor): Promise<AdminStoreSettings> => {
+  const row = await getStoreSettings(db);
+  if (!row) throw new AppError('INTERNAL_ERROR');
+  return toAdminSettings(row);
+};
+
+/** Changes any of paused, fees and opening hours, with the audit row, in one transaction. */
+export const updateStoreSettings = (
+  db: Executor,
+  actor: AuditActor,
+  input: StorePatch,
+  options: { requestId?: string } = {},
+): Promise<AdminStoreSettings> => {
+  const patch = StorePatchBody.parse(input);
+  const changes: SettingsChanges = {
+    ...(patch.orderingPaused === undefined ? {} : { orderingPaused: patch.orderingPaused }),
+    ...(patch.packUnitFeeKobo === undefined
+      ? {}
+      : { packUnitFeeKobo: kobo(patch.packUnitFeeKobo) }),
+    ...(patch.deliveryFeeKobo === undefined
+      ? {}
+      : { deliveryFeeKobo: kobo(patch.deliveryFeeKobo) }),
+    ...(patch.openingHours === undefined ? {} : { openingHours: patch.openingHours }),
+  };
+  return withTx(db, async (tx) => {
+    const before = await lockStoreSettings(tx);
+    if (!before) throw new AppError('INTERNAL_ERROR');
+    const row = await updateStoreSettingsRow(tx, changes);
+    await audit.record(tx, {
+      actor,
+      action: 'store_settings.updated',
+      entity: { type: 'store_settings', id: '1' },
+      before: auditSnapshot(before),
+      after: toAdminSettings(row),
+      requestId: options.requestId,
+    });
+    return toAdminSettings(row);
   });
 };

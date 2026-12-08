@@ -1,8 +1,9 @@
 import { createRoute } from '@hono/zod-openapi';
-import { createRouter, errorResponse } from '../../http/openapi';
+import { createRouter, errorResponse, jsonBody } from '../../http/openapi';
+import { adminOnly, staffActor } from '../identity';
 import { systemClock } from '../../shared/time';
-import { StoreSchema } from './schemas';
-import { getStore } from './service';
+import { AdminStoreSettingsSchema, StorePatchBody, StoreSchema } from './schemas';
+import { getStore, getStoreSettingsForAdmin, updateStoreSettings } from './service';
 
 const storeRoute = createRoute({
   method: 'get',
@@ -22,6 +23,65 @@ export const storeRoutes = () => {
     const store = await getStore(await c.var.getDb(), systemClock);
     c.header('Cache-Control', 'no-store');
     return c.json(store, 200);
+  });
+  return routes;
+};
+
+// ---- Admin (under /api/admin) ----
+
+const adminStoreRouteDefs = (() => {
+  const base = {
+    tags: ['Admin: store'],
+    security: [{ staffSession: [] }],
+    middleware: adminOnly(),
+  };
+  const settings = {
+    content: { 'application/json': { schema: AdminStoreSettingsSchema } },
+  };
+  const errors = {
+    401: errorResponse('UNAUTHENTICATED: no staff session.'),
+    403: errorResponse('FORBIDDEN: not an admin, or not sent from our own origin.'),
+  };
+  return {
+    get: createRoute({
+      ...base,
+      method: 'get',
+      path: '/store',
+      summary: 'Store settings as staff edit them',
+      responses: { 200: { description: 'The settings.', ...settings }, ...errors },
+    }),
+    patch: createRoute({
+      ...base,
+      method: 'patch',
+      path: '/store',
+      summary: 'Pause ordering, change fees or replace the opening hours',
+      request: { body: jsonBody(StorePatchBody) },
+      responses: {
+        200: { description: 'Changed. The public /store reflects it at once.', ...settings },
+        ...errors,
+        422: errorResponse('VALIDATION_ERROR: the field that failed is in error.field.'),
+      },
+    }),
+  };
+})();
+
+/** Admin store controls, under /api/admin. */
+export const adminStoreRoutes = () => {
+  const routes = createRouter();
+  const r = adminStoreRouteDefs;
+  routes.openapi(r.get, async (c) =>
+    c.json(await getStoreSettingsForAdmin(await c.var.getDb()), 200),
+  );
+  routes.openapi(r.patch, async (c) => {
+    const settings = await updateStoreSettings(
+      await c.var.getDb(),
+      staffActor(c),
+      c.req.valid('json'),
+      {
+        requestId: c.var.requestId,
+      },
+    );
+    return c.json(settings, 200);
   });
   return routes;
 };
