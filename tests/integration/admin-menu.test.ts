@@ -219,6 +219,40 @@ describe('menu items', () => {
     expect(row!.after).toMatchObject({ priceKobo: 275000 });
   });
 
+  it('charges a pack for a new item unless told otherwise, and records the change', async () => {
+    const categoryId = await anyCategoryId();
+    const created = await client.call('POST', '/admin/menu-items', {
+      cookie: adminCookie,
+      body: { categoryId, name: 'Palm wine', priceKobo: 120000 },
+    });
+    expect(created.status).toBe(201);
+    const { item } = (await created.json()) as { item: { id: string; needsPack: boolean } };
+    expect(item.needsPack).toBe(true);
+
+    const res = await client.call('PATCH', `/admin/menu-items/${item.id}`, {
+      cookie: adminCookie,
+      body: { needsPack: false },
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { item: { needsPack: boolean } }).item.needsPack).toBe(false);
+    const [, updated] = await auditRows(item.id);
+    expect(updated).toMatchObject({
+      action: 'menu_item.updated',
+      before: expect.objectContaining({ needsPack: true }),
+      after: expect.objectContaining({ needsPack: false }),
+    });
+  });
+
+  it('refuses a needsPack that is not true or false', async () => {
+    const { id } = await itemBySlug('jollof-rice');
+    const res = await client.call('PATCH', `/admin/menu-items/${id}`, {
+      cookie: adminCookie,
+      body: { needsPack: 'no' },
+    });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field: 'needsPack' });
+  });
+
   it('audits a rename with the old and new name: menu names are not hidden as personal', async () => {
     const { id } = await itemBySlug('jollof-rice');
     const { rows } = await conn.client.query<{ name: string }>(

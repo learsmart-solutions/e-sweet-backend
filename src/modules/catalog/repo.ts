@@ -59,6 +59,7 @@ export type ItemSeed = {
   badge: string | null;
   imageUrl: string | null;
   sortOrder: number;
+  needsPack: boolean;
 };
 
 /** Insert or update categories by slug. Used by the seed; safe to run twice. */
@@ -107,6 +108,7 @@ export const upsertItems = async (db: Executor, rows: readonly ItemSeed[]) => {
         badge: sql`excluded.badge`,
         imageUrl: sql`excluded.image_url`,
         sortOrder: sql`excluded.sort_order`,
+        needsPack: sql`excluded.needs_pack`,
         updatedAt: sql`now()`,
       },
     });

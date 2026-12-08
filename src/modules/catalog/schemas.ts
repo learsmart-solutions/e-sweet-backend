@@ -119,6 +119,12 @@ export const CategoryPatchBody = z
   .openapi('CategoryPatch');
 export type CategoryPatch = z.infer<typeof CategoryPatchBody>;
 
+const NeedsPack = z.boolean().openapi({
+  description:
+    'Whether each portion is charged a take-away pack. False for drinks, and for sides that go in ' +
+    'the main dish’s pack.',
+});
+
 export const NewMenuItemBody = z
   .strictObject({
     categoryId: z.uuid(),
@@ -129,6 +135,7 @@ export const NewMenuItemBody = z
     badge: Badge.default(null),
     image: ImageUrl.default(null),
     sortOrder: SortOrder.default(0),
+    needsPack: NeedsPack.default(true),
   })
   .refine(slugOrSluggableName.check, slugOrSluggableName.error)
   .openapi('NewMenuItem');
@@ -143,6 +150,7 @@ export const MenuItemPatchBody = z
     badge: Badge.optional(),
     image: ImageUrl.optional(),
     sortOrder: SortOrder.optional(),
+    needsPack: NeedsPack.optional(),
   })
   .refine(atLeastOneField, ONE_FIELD)
   .openapi('MenuItemPatch');
@@ -170,6 +178,7 @@ export const AdminMenuItemSchema = z
     badge: z.string().nullable(),
     image: z.string().nullable(),
     sortOrder: z.number().int(),
+    needsPack: NeedsPack,
     soldOutToday: z.boolean().openapi({ description: 'Clears itself at Lagos midnight.' }),
     archived: z.boolean(),
   })

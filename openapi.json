@@ -321,6 +321,10 @@
           "badge": { "type": ["string", "null"] },
           "image": { "type": ["string", "null"] },
           "sortOrder": { "type": "integer" },
+          "needsPack": {
+            "type": "boolean",
+            "description": "Whether each portion is charged a take-away pack. False for drinks, and for sides that go in the main dish’s pack."
+          },
           "soldOutToday": {
             "type": "boolean",
             "description": "Clears itself at Lagos midnight."
@@ -337,6 +341,7 @@
           "badge",
           "image",
           "sortOrder",
+          "needsPack",
           "soldOutToday",
           "archived"
         ]
@@ -408,6 +413,11 @@
             "minimum": 0,
             "maximum": 10000,
             "default": 0
+          },
+          "needsPack": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether each portion is charged a take-away pack. False for drinks, and for sides that go in the main dish’s pack."
           }
         },
         "required": ["categoryId", "name", "priceKobo"],
@@ -437,7 +447,11 @@
             "format": "uri",
             "description": "An https link to the photo. Uploads come later."
           },
-          "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 }
+          "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 },
+          "needsPack": {
+            "type": "boolean",
+            "description": "Whether each portion is charged a take-away pack. False for drinks, and for sides that go in the main dish’s pack."
+          }
         },
         "additionalProperties": false
       },

@@ -75,6 +75,10 @@ const rows: Record<string, Row[]> = {
   ],
 };
 
+// Drinks need no pack. Sides take a pack until the owner confirms whether they share the main
+// dish's pack, so a side-only order still pays for one.
+const NO_PACK = new Set(['drinks']);
+
 export const menuItems: ItemSeed[] = Object.entries(rows).flatMap(([categorySlug, list]) =>
   list.map(([slug, name, description, naira, badge], index) => ({
     slug,
@@ -85,6 +89,7 @@ export const menuItems: ItemSeed[] = Object.entries(rows).flatMap(([categorySlug
     badge: badge ?? null,
     imageUrl: null,
     sortOrder: index + 1,
+    needsPack: !NO_PACK.has(categorySlug),
   })),
 );
 

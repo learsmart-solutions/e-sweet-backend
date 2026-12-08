@@ -117,6 +117,7 @@ const toAdminItem = (row: MenuItemRow, today: string): AdminMenuItem => ({
   badge: row.badge,
   image: row.imageUrl,
   sortOrder: row.sortOrder,
+  needsPack: row.needsPack,
   soldOutToday: row.soldOutOn === today,
   archived: row.archivedAt !== null,
 });
@@ -142,6 +143,7 @@ const itemAudit = (row: MenuItemRow) => ({
   badge: row.badge,
   image: row.imageUrl,
   sortOrder: row.sortOrder,
+  needsPack: row.needsPack,
   soldOutOn: row.soldOutOn,
   archived: row.archivedAt !== null,
 });
@@ -278,6 +280,7 @@ export const createMenuItem = (
         badge: body.badge,
         imageUrl: body.image,
         sortOrder: body.sortOrder,
+        needsPack: body.needsPack,
       });
       await recordMenuChange(tx, {
         actor,
