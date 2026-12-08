@@ -91,6 +91,8 @@ type CallOptions = {
   secFetchSite?: string | null;
   /** The site the request is sent to (defaults to ORIGIN): a preview link serves /api on its own host. */
   site?: string;
+  /** Extra request headers, e.g. Idempotency-Key. */
+  headers?: Record<string, string>;
 };
 
 export const customerClient = (
@@ -108,6 +110,7 @@ export const customerClient = (
       origin = ORIGIN,
       secFetchSite = 'same-origin',
       site = ORIGIN,
+      headers = {},
     } = options;
     const pending: Promise<unknown>[] = [];
     const ctx = {
@@ -125,6 +128,7 @@ export const customerClient = (
           ...(secFetchSite === null ? {} : { 'Sec-Fetch-Site': secFetchSite }),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(cookie ? { Cookie: cookie } : {}),
+          ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       },

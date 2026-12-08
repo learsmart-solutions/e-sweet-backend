@@ -1,4 +1,5 @@
 import { cleanUpCustomerCounters, cleanUpSignInCounters } from '../modules/identity';
+import { cleanUpIdempotencyKeys } from '../modules/orders';
 import { databaseUrlOf } from '../shared/config';
 import { createRequestDb, type Db } from '../shared/db';
 import { errorFacts } from '../shared/errors';
@@ -13,6 +14,7 @@ const JOBS: Record<string, readonly Job[]> = {
   [DAILY_CRON]: [
     { name: 'clean_up_sign_in_counters', run: cleanUpSignInCounters },
     { name: 'clean_up_customer_counters', run: cleanUpCustomerCounters },
+    { name: 'clean_up_idempotency_keys', run: cleanUpIdempotencyKeys },
   ],
 };
 

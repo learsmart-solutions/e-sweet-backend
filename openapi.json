@@ -755,6 +755,187 @@
           }
         },
         "required": ["fulfilmentType", "items"]
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "callNumber": {
+            "type": ["integer", "null"],
+            "description": "Called out when the food is ready (1, 2, 3… each day); null until paid.",
+            "example": 19
+          },
+          "status": { "$ref": "#/components/schemas/OrderStatus" },
+          "fulfilmentType": {
+            "type": "string",
+            "enum": ["pickup", "delivery"],
+            "description": "Pickup at the kitchen, or delivery by our riders."
+          },
+          "scheduledFor": { "type": ["string", "null"], "format": "date-time" },
+          "placedAt": { "type": "string", "format": "date-time" },
+          "customerName": { "type": "string" },
+          "phone": { "type": "string" },
+          "address": {
+            "allOf": [
+              { "$ref": "#/components/schemas/DeliveryAddress" },
+              {
+                "type": ["object", "null"],
+                "properties": { "directions": { "type": ["string", "null"] } },
+                "required": ["directions"]
+              }
+            ]
+          },
+          "kitchenNote": { "type": ["string", "null"] },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menuItemId": { "type": "string", "format": "uuid" },
+                "name": { "type": "string" },
+                "unitPriceKobo": { "type": "integer" },
+                "quantity": { "type": "integer" },
+                "lineTotalKobo": { "type": "integer" }
+              },
+              "required": ["menuItemId", "name", "unitPriceKobo", "quantity", "lineTotalKobo"]
+            }
+          },
+          "subtotalKobo": { "type": "integer" },
+          "packCount": { "type": "integer" },
+          "packUnitFeeKobo": { "type": "integer" },
+          "packFeeKobo": { "type": "integer" },
+          "deliveryFeeKobo": { "type": "integer" },
+          "discountKobo": { "type": "integer" },
+          "totalKobo": { "type": "integer" },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": { "$ref": "#/components/schemas/OrderStatus" },
+                "at": { "type": "string", "format": "date-time" }
+              },
+              "required": ["status", "at"]
+            },
+            "description": "Every status the order has had, oldest first."
+          }
+        },
+        "required": [
+          "code",
+          "callNumber",
+          "status",
+          "fulfilmentType",
+          "scheduledFor",
+          "placedAt",
+          "customerName",
+          "phone",
+          "address",
+          "kitchenNote",
+          "items",
+          "subtotalKobo",
+          "packCount",
+          "packUnitFeeKobo",
+          "packFeeKobo",
+          "deliveryFeeKobo",
+          "discountKobo",
+          "totalKobo",
+          "history"
+        ]
+      },
+      "OrderStatus": {
+        "type": "string",
+        "enum": [
+          "awaiting_payment",
+          "received",
+          "preparing",
+          "ready",
+          "out_for_delivery",
+          "completed",
+          "cancelled",
+          "rejected",
+          "expired"
+        ]
+      },
+      "DeliveryAddress": {
+        "type": "object",
+        "properties": {
+          "street": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "area": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "state": { "type": "string", "minLength": 1, "maxLength": 50 },
+          "directions": { "type": "string", "maxLength": 300 }
+        },
+        "required": ["street", "area", "state"]
+      },
+      "CreateOrderRequest": {
+        "type": "object",
+        "properties": {
+          "fulfilmentType": {
+            "type": "string",
+            "enum": ["pickup", "delivery"],
+            "description": "Pickup at the kitchen, or delivery by our riders."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menuItemId": { "type": "string", "format": "uuid" },
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+              },
+              "required": ["menuItemId", "quantity"]
+            },
+            "minItems": 1,
+            "maxItems": 30
+          },
+          "address": { "$ref": "#/components/schemas/DeliveryAddress" },
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Nigerian number for this order; defaults to the profile phone."
+          },
+          "kitchenNote": { "type": "string", "maxLength": 300 }
+        },
+        "required": ["fulfilmentType", "items"]
+      },
+      "OrderList": {
+        "type": "object",
+        "properties": {
+          "orders": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OrderSummary" }
+          }
+        },
+        "required": ["orders"],
+        "description": "The customer’s 50 most recent orders, newest first."
+      },
+      "OrderSummary": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "callNumber": {
+            "type": ["integer", "null"],
+            "description": "Called out when the food is ready (1, 2, 3… each day); null until paid.",
+            "example": 19
+          },
+          "status": { "$ref": "#/components/schemas/OrderStatus" },
+          "fulfilmentType": {
+            "type": "string",
+            "enum": ["pickup", "delivery"],
+            "description": "Pickup at the kitchen, or delivery by our riders."
+          },
+          "placedAt": { "type": "string", "format": "date-time" },
+          "itemCount": { "type": "integer" },
+          "totalKobo": { "type": "integer" }
+        },
+        "required": [
+          "code",
+          "callNumber",
+          "status",
+          "fulfilmentType",
+          "placedAt",
+          "itemCount",
+          "totalKobo"
+        ]
       }
     },
     "parameters": {}
@@ -2377,6 +2558,155 @@
           },
           "422": {
             "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders": {
+      "post": {
+        "tags": ["Orders"],
+        "summary": "Place an order (awaiting payment); safe to retry with the same Idempotency-Key",
+        "description": "Prices come from the server only. Retrying with the same key and body returns the same order (200, Idempotent-Replayed: true); the same key with a different body is refused.",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "A new UUID per order the customer means to place; reuse it when retrying the same request."
+            },
+            "required": true,
+            "description": "A new UUID per order the customer means to place; reuse it when retrying the same request.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateOrderRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A retry: the order placed earlier with this key.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "201": {
+            "description": "Placed; pay next.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE, or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, INVALID_PHONE or IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{code}": {
+      "get": {
+        "tags": ["Orders"],
+        "summary": "One of the signed-in customer’s orders",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND, also for another customer’s order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/orders": {
+      "get": {
+        "tags": ["Orders"],
+        "summary": "The signed-in customer’s recent orders, newest first",
+        "security": [{ "customerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Up to 50 orders.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrderList" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
