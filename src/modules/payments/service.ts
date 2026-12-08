@@ -1,0 +1,341 @@
+import {
+  findCustomerOrderForPayment,
+  findOrderForPayment,
+  listUnpaidWebOrders,
+  transition,
+} from '../orders';
+import type { OrderStatus } from '../orders';
+import type { Db } from '../../shared/db';
+import { AppError } from '../../shared/errors';
+import { logger } from '../../shared/logger';
+import { withTx } from '../../shared/tx';
+import type { PaystackGateway, VerifiedTransaction } from './gateway';
+import {
+  closePendingPayment,
+  countEventAttempt,
+  findLatestPayment,
+  findPaystackPayment,
+  findPendingPaystackPayment,
+  findWebhookEvent,
+  insertPendingPayment,
+  insertWebhookEvent,
+  listUnprocessedEvents,
+  markEventProcessed,
+  markPaymentSucceeded,
+  saveCheckoutUrl,
+  type PaymentRow,
+  type WebhookEventRow,
+} from './repo';
+import type { PaymentStatus } from './tables';
+
+/** A web order not paid this many minutes after it was placed is expired by the sweeper. */
+export const UNPAID_ORDER_MINUTES = 30;
+/**
+ * A live attempt still without a checkout this long after it was saved was left by a crash (the
+ * Paystack call itself times out after 10 s); younger, another tap is still setting it up.
+ */
+export const STALE_ATTEMPT_SECONDS = 60;
+/** After this many tries an event stays for someone to look at, and the sweeper stops. */
+export const MAX_EVENT_ATTEMPTS = 20;
+const SWEEP_BATCH = 100;
+
+/** Why a reference did not pay an order. Stored on the webhook event and logged. */
+export type SettleProblem =
+  | 'UNKNOWN_REFERENCE'
+  | 'NOT_SUCCESSFUL'
+  | 'CURRENCY_MISMATCH'
+  | 'AMOUNT_MISMATCH'
+  /** Paid, but the order had expired: the money is recorded and refunded from the dashboard. */
+  | 'PAID_AFTER_EXPIRY'
+  /** Paid, but the order was no longer awaiting payment (cancelled, or paid by another attempt). */
+  | 'PAID_AFTER_CLOSE';
+
+/** paid: the order went to the kitchen. retry: Paystack could not be asked, or a race; try later. */
+export type SettleOutcome = 'paid' | 'already_paid' | 'retry' | SettleProblem;
+
+/** Paystack tells us; we never take the browser's or the webhook body's word. */
+const problemWith = (payment: PaymentRow, verified: VerifiedTransaction | null) => {
+  if (!verified || verified.reference !== payment.reference) return 'NOT_SUCCESSFUL';
+  if (verified.status !== 'success') return 'NOT_SUCCESSFUL';
+  if (verified.currency !== 'NGN') return 'CURRENCY_MISMATCH';
+  // The customer pays Paystack's fee, so Paystack charges our total plus the fee: what we asked
+  // for must be exactly the total, and what was charged at least that. Without requested_amount a
+  // fee on top can't be told apart from an overcharge, so only an exact charge pays.
+  const requested = verified.requestedAmountKobo ?? verified.amountKobo;
+  if (requested !== payment.amountKobo || verified.amountKobo < requested) return 'AMOUNT_MISMATCH';
+  return null;
+};
+
+const isRace = (error: unknown) =>
+  error instanceof AppError && error.code === 'INVALID_STATE_TRANSITION';
+
+/**
+ * Applies Verify's answer for one of our payments. If it is paid in full, records it and moves the
+ * order to received in one transaction. Safe to run any number of times, and at the same time.
+ */
+const settleVerified = async (
+  db: Db,
+  payment: PaymentRow,
+  verified: VerifiedTransaction | null,
+): Promise<SettleOutcome> => {
+  const problem = problemWith(payment, verified);
+  if (problem) {
+    // Money that arrived but does not match is someone's to look at; an unpaid checkout is not.
+    if (problem !== 'NOT_SUCCESSFUL') flag(payment, problem);
+    return problem;
+  }
+  try {
+    const outcome = await withTx(db, async (tx): Promise<SettleOutcome> => {
+      if (!(await markPaymentSucceeded(tx, payment.id, verified!))) return 'already_paid';
+      const order = await findOrderForPayment(tx, payment.orderId);
+      if (order?.status === 'awaiting_payment') {
+        await transition(tx, order.id, 'received', { kind: 'system' });
+        return 'paid';
+      }
+      return order?.status === 'expired' ? 'PAID_AFTER_EXPIRY' : 'PAID_AFTER_CLOSE';
+    });
+    if (outcome === 'PAID_AFTER_EXPIRY' || outcome === 'PAID_AFTER_CLOSE') flag(payment, outcome);
+    if (outcome === 'paid') {
+      logger.info({ event: 'payment_succeeded', entityType: 'order', entityId: payment.orderId });
+    }
+    return outcome;
+  } catch (error) {
+    // The order moved between our read and the update (e.g. the sweeper expired it): nothing was
+    // written; the next try sees where it ended up.
+    if (isRace(error)) return 'retry';
+    throw error;
+  }
+};
+
+const flag = (payment: PaymentRow, problem: SettleProblem) =>
+  logger.warn({
+    event: 'payment_needs_attention',
+    entityType: 'payment',
+    entityId: payment.id,
+    errorCode: problem,
+  });
+
+/** Asks Paystack about one of our references and settles it. */
+export const settleReference = async (
+  db: Db,
+  gateway: PaystackGateway,
+  reference: string,
+): Promise<SettleOutcome> => {
+  const payment = await findPaystackPayment(db, reference);
+  if (!payment) return 'UNKNOWN_REFERENCE';
+  if (payment.status === 'succeeded') return 'already_paid';
+  let verified: VerifiedTransaction | null;
+  try {
+    verified = await gateway.verify(reference);
+  } catch {
+    logger.warn({ event: 'paystack_unavailable', entityType: 'payment', entityId: payment.id });
+    return 'retry';
+  }
+  return settleVerified(db, payment, verified);
+};
+
+// --- Pay ------------------------------------------------------------------------------------------
+
+export type CheckoutStart = { authorizationUrl: string; reference: string };
+
+/**
+ * Starts (or returns) the Paystack checkout for the customer's order. The attempt and its reference
+ * are committed before Paystack is called, so a webhook that beats the answer still finds them;
+ * no transaction is open while Paystack is called. `siteOrigin` is where Paystack sends the
+ * customer back: the origin the request came from, already checked by csrf().
+ */
+export const startCheckout = async (
+  db: Db,
+  gateway: PaystackGateway,
+  customer: { id: string; email: string },
+  code: string,
+  siteOrigin: string,
+): Promise<CheckoutStart> => {
+  const order = await findCustomerOrderForPayment(db, customer.id, code);
+  if (!order) throw new AppError('NOT_FOUND');
+  if (order.status !== 'awaiting_payment') throw new AppError('ORDER_NOT_PAYABLE');
+
+  const live = await findPendingPaystackPayment(db, order.id, STALE_ATTEMPT_SECONDS);
+  if (live?.checkoutUrl) return { authorizationUrl: live.checkoutUrl, reference: live.reference };
+  if (live && !live.stale) throw new AppError('PAYMENT_IN_PROGRESS');
+  if (live) {
+    // A crash left this attempt without a checkout. Paystack may still have taken the money.
+    let verified: VerifiedTransaction | null;
+    try {
+      verified = await gateway.verify(live.reference);
+    } catch {
+      throw new AppError('DEPENDENCY_UNAVAILABLE');
+    }
+    const outcome = await settleVerified(db, live, verified);
+    if (outcome === 'retry') throw new AppError('PAYMENT_IN_PROGRESS');
+    if (
+      outcome !== 'NOT_SUCCESSFUL' &&
+      outcome !== 'AMOUNT_MISMATCH' &&
+      outcome !== 'CURRENCY_MISMATCH'
+    ) {
+      throw new AppError('ORDER_NOT_PAYABLE');
+    }
+    await closePendingPayment(db, live.id, 'abandoned');
+  }
+
+  const reference = `ESP-${crypto.randomUUID()}`;
+  const payment = await withTx(
+    db,
+    (tx) => insertPendingPayment(tx, { orderId: order.id, reference, amountKobo: order.totalKobo }),
+    {
+      constraints: {
+        payments_one_pending_per_order_key: { code: 'PAYMENT_IN_PROGRESS', field: null },
+      },
+    },
+  );
+
+  let checkout: { authorizationUrl: string };
+  try {
+    checkout = await gateway.initialize({
+      email: customer.email,
+      amountKobo: order.totalKobo,
+      reference,
+      callbackUrl: `${siteOrigin}/orders/${encodeURIComponent(order.code)}`,
+      metadata: { orderCode: order.code },
+    });
+  } catch {
+    // No checkout URL ever reached the customer, so nothing can be paid on this reference.
+    await closePendingPayment(db, payment.id, 'failed');
+    logger.warn({ event: 'paystack_unavailable', entityType: 'payment', entityId: payment.id });
+    throw new AppError('DEPENDENCY_UNAVAILABLE');
+  }
+  await saveCheckoutUrl(db, payment.id, checkout.authorizationUrl);
+  return { authorizationUrl: checkout.authorizationUrl, reference };
+};
+
+// --- Back from Paystack ---------------------------------------------------------------------------
+
+export type PaymentState = { orderStatus: OrderStatus; paymentStatus: PaymentStatus | null };
+
+/**
+ * Where the customer's order and its latest payment stand. While the order awaits payment on a
+ * checkout, Paystack is asked first: the customer may be back before the webhook.
+ */
+export const getPaymentState = async (
+  db: Db,
+  gateway: PaystackGateway,
+  customerId: string,
+  code: string,
+): Promise<PaymentState> => {
+  const order = await findCustomerOrderForPayment(db, customerId, code);
+  if (!order) throw new AppError('NOT_FOUND');
+  const latest = await findLatestPayment(db, order.id);
+  if (order.status !== 'awaiting_payment' || latest?.status !== 'pending' || !latest.checkoutUrl) {
+    return { orderStatus: order.status, paymentStatus: latest?.status ?? null };
+  }
+  await settleReference(db, gateway, latest.reference);
+  const now = await findOrderForPayment(db, order.id);
+  const payment = await findLatestPayment(db, order.id);
+  return { orderStatus: now!.status, paymentStatus: payment?.status ?? null };
+};
+
+// --- Webhook --------------------------------------------------------------------------------------
+
+export type PaystackEvent = {
+  type: string;
+  reference: string;
+  amountKobo: number | null;
+  currency: string | null;
+};
+
+/** One processing try: Verify, settle, and mark the event done unless Paystack was out of reach. */
+const processEvent = async (
+  db: Db,
+  gateway: PaystackGateway,
+  event: WebhookEventRow,
+): Promise<boolean> => {
+  await countEventAttempt(db, event.id);
+  const outcome = await settleReference(db, gateway, event.resourceRef);
+  if (outcome === 'retry') return false;
+  const problem = outcome === 'paid' || outcome === 'already_paid' ? null : outcome;
+  if (problem === 'UNKNOWN_REFERENCE' || problem === 'NOT_SUCCESSFUL') {
+    logger.warn({
+      event: 'webhook_not_settled',
+      entityType: 'webhook_event',
+      entityId: String(event.id),
+      errorCode: problem,
+    });
+  }
+  await markEventProcessed(db, event.id, problem);
+  return true;
+};
+
+/**
+ * A signed webhook (the route checked the signature on the raw body). charge.success is stored once
+ * however often it comes, then processed; anything else is ignored. Paystack gets 200 once the
+ * event is stored, whether or not it could be processed: the sweeper retries it.
+ */
+export const receivePaystackEvent = async (
+  db: Db,
+  gateway: PaystackGateway,
+  event: PaystackEvent,
+): Promise<void> => {
+  if (event.type !== 'charge.success') return;
+  const stored =
+    (await insertWebhookEvent(db, {
+      eventType: event.type,
+      resourceRef: event.reference,
+      amountKobo: event.amountKobo,
+      currency: event.currency,
+    })) ?? (await findWebhookEvent(db, event.type, event.reference));
+  if (!stored || stored.processedAt) return;
+  await processEvent(db, gateway, stored);
+};
+
+// --- Sweepers (cron) ------------------------------------------------------------------------------
+
+/**
+ * Processes accepted webhook events left unprocessed (Paystack was out of reach, or the Worker
+ * stopped). Returns how many it finished. Safe to run twice.
+ */
+export const retryWebhookEvents = async (db: Db, gateway: PaystackGateway): Promise<number> => {
+  let done = 0;
+  for (const event of await listUnprocessedEvents(db, MAX_EVENT_ATTEMPTS, SWEEP_BATCH)) {
+    if (await processEvent(db, gateway, event)) done++;
+  }
+  return done;
+};
+
+/**
+ * Expires web orders still awaiting payment UNPAID_ORDER_MINUTES after they were placed. Paystack
+ * is asked first about a live checkout, so a late payment pays the order instead; while Paystack
+ * can't be asked, the order is left for the next run. Returns how many it expired. Safe to run twice.
+ */
+export const expireUnpaidOrders = async (db: Db, gateway: PaystackGateway): Promise<number> => {
+  let expired = 0;
+  for (const orderId of await listUnpaidWebOrders(db, UNPAID_ORDER_MINUTES, SWEEP_BATCH)) {
+    const live = await findPendingPaystackPayment(db, orderId, STALE_ATTEMPT_SECONDS);
+    if (live) {
+      let verified: VerifiedTransaction | null;
+      try {
+        verified = await gateway.verify(live.reference);
+      } catch {
+        logger.warn({ event: 'paystack_unavailable', entityType: 'payment', entityId: live.id });
+        continue;
+      }
+      const outcome = await settleVerified(db, live, verified);
+      if (outcome === 'paid' || outcome === 'already_paid' || outcome === 'retry') continue;
+    }
+    if (await expire(db, orderId, live?.id)) expired++;
+  }
+  return expired;
+};
+
+/** Abandons the live attempt and expires the order together; false if the order moved first. */
+const expire = async (db: Db, orderId: string, paymentId: string | undefined) => {
+  try {
+    await withTx(db, async (tx) => {
+      if (paymentId) await closePendingPayment(tx, paymentId, 'abandoned');
+      await transition(tx, orderId, 'expired', { kind: 'system' });
+    });
+    return true;
+  } catch (error) {
+    if (isRace(error)) return false;
+    throw error;
+  }
+};

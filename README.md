@@ -118,7 +118,7 @@ unset DATABASE_URL DATABASE_BRANCH STAGING_DB_URL
 npm run deploy:staging
 ```
 
-Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUTH_SECRET` and `RESEND_API_KEY`). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version. Create the Resend key with "Sending access" only, limited to the `mail.e-sweet.ng` domain, so a leaked key can send code emails and nothing else.
+Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUTH_SECRET`, `RESEND_API_KEY` and `PAYSTACK_SECRET_KEY`). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version. Create the Resend key with "Sending access" only, limited to the `mail.e-sweet.ng` domain, so a leaked key can send code emails and nothing else. Staging and preview take Paystack's **test** secret key; the Worker refuses a live key there. In the Paystack dashboard (Settings → API Keys & Webhooks), set the test webhook URL to `https://<staging site>/api/payments/paystack/webhook`.
 
 **Is this staging?**
 

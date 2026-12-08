@@ -5,6 +5,7 @@ import {
   authSecretOf,
   databaseUrlOf,
   loadConfig,
+  paystackSecretKeyOf,
   requirePhoneVerifiedOf,
   resendConfigOf,
 } from './config';
@@ -144,4 +145,51 @@ describe('resendConfigOf', () => {
       expect(error.problem).toBe('invalid');
     },
   );
+});
+
+describe('paystackSecretKeyOf', () => {
+  // Made-up values of the right shape; not real keys.
+  const TEST_KEY = `sk_test_${'a'.repeat(40)}`;
+  const LIVE_KEY = `sk_live_${'b'.repeat(40)}`;
+
+  it('reads a test key outside production and a live key in production', () => {
+    for (const appEnv of ['local', 'preview', 'staging']) {
+      expect(paystackSecretKeyOf({ APP_ENV: appEnv, PAYSTACK_SECRET_KEY: TEST_KEY })).toBe(
+        TEST_KEY,
+      );
+    }
+    expect(paystackSecretKeyOf({ APP_ENV: 'production', PAYSTACK_SECRET_KEY: LIVE_KEY })).toBe(
+      LIVE_KEY,
+    );
+  });
+
+  it('is missing when not set or empty', () => {
+    for (const value of [undefined, '']) {
+      const error = failure(() =>
+        paystackSecretKeyOf({ APP_ENV: 'staging', PAYSTACK_SECRET_KEY: value }),
+      );
+      expect(error).toMatchObject({ key: 'PAYSTACK_SECRET_KEY', problem: 'missing' });
+    }
+  });
+
+  it('refuses the wrong key for the environment, or one of another shape, never echoing it', () => {
+    for (const appEnv of ['local', 'preview', 'staging']) {
+      const error = failure(() =>
+        paystackSecretKeyOf({ APP_ENV: appEnv, PAYSTACK_SECRET_KEY: LIVE_KEY }),
+      );
+      expect(error).toMatchObject({ key: 'PAYSTACK_SECRET_KEY', problem: 'invalid' });
+      expect(JSON.stringify({ message: error.message, stack: error.stack })).not.toContain(
+        LIVE_KEY,
+      );
+    }
+    expect(
+      failure(() => paystackSecretKeyOf({ APP_ENV: 'production', PAYSTACK_SECRET_KEY: TEST_KEY })),
+    ).toMatchObject({ key: 'PAYSTACK_SECRET_KEY', problem: 'invalid' });
+    for (const value of [`pk_test_${'c'.repeat(40)}`, 'sk_test_short', 'whsec_abc', 42]) {
+      const error = failure(() =>
+        paystackSecretKeyOf({ APP_ENV: 'staging', PAYSTACK_SECRET_KEY: value }),
+      );
+      expect(error).toMatchObject({ key: 'PAYSTACK_SECRET_KEY', problem: 'invalid' });
+    }
+  });
 });

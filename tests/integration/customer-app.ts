@@ -8,6 +8,7 @@ import type {
   GoogleClaims,
   GoogleIdTokenVerifier,
 } from '../../src/modules/identity';
+import type { PaystackGateway } from '../../src/modules/payments';
 import type { Clock } from '../../src/shared/time';
 import { testDatabaseUrl } from './database-url';
 
@@ -25,6 +26,8 @@ export const CUSTOMER_COOKIE = '__Host-esweet_session';
 export const PASSWORD = 'Jollof#2026';
 export const NEW_PASSWORD = 'Suya#Night9';
 export const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60;
+/** A throwaway Paystack key for this test run, made fresh each time. Not a real key. */
+export const PAYSTACK_TEST_SECRET = `sk_test_${randomBytes(20).toString('hex')}`;
 
 const baseEnv = {
   APP_ENV: 'local',
@@ -34,6 +37,7 @@ const baseEnv = {
   GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
   // The business setting under review with Heritage: false until he decides.
   REQUIRE_PHONE_VERIFIED: 'false',
+  PAYSTACK_SECRET_KEY: PAYSTACK_TEST_SECRET,
 };
 
 /** Keeps every code the app asked to send. `failNext` makes the next send throw (provider down). */
@@ -93,13 +97,20 @@ type CallOptions = {
   site?: string;
   /** Extra request headers, e.g. Idempotency-Key. */
   headers?: Record<string, string>;
+  /** Sent exactly as given (a webhook's bytes), in place of a JSON-encoded body. */
+  rawBody?: string;
 };
 
 export const customerClient = (
-  deps: { email: FakeEmail; google: FakeGoogle; clock?: Clock },
+  deps: { email: FakeEmail; google: FakeGoogle; clock?: Clock; paystack?: PaystackGateway },
   envOverrides: Record<string, string> = {},
 ) => {
-  const app = buildApp({ email: deps.email, google: deps.google.verify, clock: deps.clock });
+  const app = buildApp({
+    email: deps.email,
+    google: deps.google.verify,
+    clock: deps.clock,
+    paystack: deps.paystack,
+  });
   const env = { ...baseEnv, ...envOverrides };
 
   const call = async (method: string, path: string, options: CallOptions = {}) => {
@@ -111,6 +122,7 @@ export const customerClient = (
       secFetchSite = 'same-origin',
       site = ORIGIN,
       headers = {},
+      rawBody,
     } = options;
     const pending: Promise<unknown>[] = [];
     const ctx = {
@@ -126,11 +138,13 @@ export const customerClient = (
           'CF-Connecting-IP': ip,
           ...(origin === null ? {} : { Origin: origin }),
           ...(secFetchSite === null ? {} : { 'Sec-Fetch-Site': secFetchSite }),
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(body === undefined && rawBody === undefined
+            ? {}
+            : { 'Content-Type': 'application/json' }),
           ...(cookie ? { Cookie: cookie } : {}),
           ...headers,
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)),
       },
       env,
       ctx,

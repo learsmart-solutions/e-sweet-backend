@@ -71,6 +71,20 @@
       "when": 1796667214327,
       "tag": "0009_order_call_out_numbers",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796675152914,
+      "tag": "0010_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796675161866,
+      "tag": "0011_payments_order_link",
+      "breakpoints": true
     }
   ]
 }
