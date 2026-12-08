@@ -20,13 +20,12 @@ export type CustomerAuthOptions = {
   baseURL: string;
   /** HMAC key for stored codes (derived from the auth secret), so a leaked table can't be reversed. */
   codeKey: string;
-  googleClientId: string;
   /**
-   * The one Google ID token this request may sign in with, already verified by our own
-   * GoogleIdTokenVerifier (which also refused an unverified Google email). Absent: Google sign-in
-   * refuses every token.
+   * Only for Google sign-in: our client ID and the one ID token this request may sign in with,
+   * already verified by our own GoogleIdTokenVerifier (which also refused an unverified Google
+   * email). Absent: no Google provider, so no other route needs GOOGLE_CLIENT_ID.
    */
-  google?: { idToken: string; claims: GoogleClaims };
+  google?: { clientId: string; idToken: string; claims: GoogleClaims };
 };
 
 /**
@@ -95,9 +94,9 @@ export const createCustomerAuth = (db: Db, options: CustomerAuthOptions) =>
         },
       },
     },
-    socialProviders: {
+    socialProviders: options.google && {
       google: {
-        clientId: options.googleClientId,
+        clientId: options.google.clientId,
         // The ID-token flow needs no client secret.
         clientSecret: '',
         verifyIdToken: async (token) =>

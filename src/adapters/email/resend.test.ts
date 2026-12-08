@@ -20,6 +20,7 @@ describe('ResendEmailSender', () => {
       to: 'ada@esweet.test',
       code: '482913',
       purpose: 'verify_email',
+      expiresInMinutes: 10,
     });
 
     expect(calls).toHaveLength(1);
@@ -32,12 +33,24 @@ describe('ResendEmailSender', () => {
     expect(body.subject).toContain('verification');
   });
 
+  it('states the expiry it is given, not a number of its own', async () => {
+    const { calls, send } = recorder(200);
+    await new ResendEmailSender(config, send).sendCode({
+      to: 'ada@esweet.test',
+      code: '482913',
+      purpose: 'verify_email',
+      expiresInMinutes: 7,
+    });
+    expect(JSON.parse(String(calls[0]!.init.body)).text).toContain('It expires in 7 minutes.');
+  });
+
   it('uses the reset wording for a reset code', async () => {
     const { calls, send } = recorder(200);
     await new ResendEmailSender(config, send).sendCode({
       to: 'ada@esweet.test',
       code: '111222',
       purpose: 'reset_password',
+      expiresInMinutes: 10,
     });
     expect(JSON.parse(String(calls[0]!.init.body)).subject).toContain('password reset');
   });
@@ -45,7 +58,12 @@ describe('ResendEmailSender', () => {
   it('throws on a refusal, without the address or the code in the error', async () => {
     const { send } = recorder(422);
     const error = (await new ResendEmailSender(config, send)
-      .sendCode({ to: 'ada@esweet.test', code: '482913', purpose: 'verify_email' })
+      .sendCode({
+        to: 'ada@esweet.test',
+        code: '482913',
+        purpose: 'verify_email',
+        expiresInMinutes: 10,
+      })
       .then(() => undefined)
       .catch((e: unknown) => e)) as Error;
 

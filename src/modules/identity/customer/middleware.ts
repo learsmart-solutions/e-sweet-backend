@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../../../http/openapi';
-import { authSecretOf, googleClientIdOf, requirePhoneVerifiedOf } from '../../../shared/config';
+import { authSecretOf, requirePhoneVerifiedOf } from '../../../shared/config';
 import { AppError } from '../../../shared/errors';
 import { authenticateCustomer, type Customer, type CustomerContext } from './service';
 import { profileStatus } from './profile';
@@ -17,7 +17,6 @@ export const customerContext = async (c: Context<AppEnv>): Promise<CustomerConte
   db: await c.var.getDb(),
   secret: authSecretOf(c.env),
   baseURL: new URL(c.req.url).origin,
-  googleClientId: googleClientIdOf(c.env),
   rules: { requirePhoneVerified: requirePhoneVerifiedOf(c.env) },
 });
 

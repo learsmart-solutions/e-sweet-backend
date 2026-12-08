@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   ConfigError,
-  allowedOriginsOf,
   appEnvOf,
   authSecretOf,
   databaseUrlOf,
@@ -102,28 +101,5 @@ describe('requirePhoneVerifiedOf (business setting, default off)', () => {
     const error = failure(() => requirePhoneVerifiedOf({ REQUIRE_PHONE_VERIFIED: value }));
     expect(error.key).toBe('REQUIRE_PHONE_VERIFIED');
     expect(error.problem).toBe('invalid');
-  });
-});
-
-describe('allowedOriginsOf', () => {
-  it('splits the comma-separated list and trims each origin', () => {
-    expect(
-      allowedOriginsOf({
-        ALLOWED_ORIGINS: ' https://esweet.ng , https://pr-1.esweet-web.pages.dev',
-      }),
-    ).toEqual(['https://esweet.ng', 'https://pr-1.esweet-web.pages.dev']);
-  });
-
-  it.each([
-    ['missing', {}],
-    ['missing', { ALLOWED_ORIGINS: '' }],
-    ['invalid', { ALLOWED_ORIGINS: 'esweet.ng' }],
-    ['invalid', { ALLOWED_ORIGINS: 'https://esweet.ng/' }],
-    ['invalid', { ALLOWED_ORIGINS: 'https://esweet.ng/api' }],
-    ['invalid', { ALLOWED_ORIGINS: '*' }],
-  ])('names ALLOWED_ORIGINS as %s for %j', (problem, env) => {
-    const error = failure(() => allowedOriginsOf(env));
-    expect(error.key).toBe('ALLOWED_ORIGINS');
-    expect(error.problem).toBe(problem);
   });
 });

@@ -13,16 +13,13 @@ const app = createApp((api) => {
 
 const SELF = 'https://esweet.test';
 const PREVIEW = 'https://pr-42.esweet-web.pages.dev';
-const env = { APP_ENV: 'local', ALLOWED_ORIGINS: `${SELF},${PREVIEW}` };
-const send = (
-  method: string,
-  headers: Record<string, string>,
-  options: { site?: string; env?: Record<string, string> } = {},
-) => app.request(`${options.site ?? SELF}/api/thing`, { method, headers }, options.env ?? env);
+const env = { APP_ENV: 'local' };
+const send = (method: string, headers: Record<string, string>, options: { site?: string } = {}) =>
+  app.request(`${options.site ?? SELF}/api/thing`, { method, headers }, env);
 
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'];
 
-describe('csrf: exact Origin allowlist (ALLOWED_ORIGINS)', () => {
+describe("csrf: Origin must be the request's own origin", () => {
   it('lets GET through from anywhere (it must never change state)', async () => {
     expect((await send('GET', { Origin: 'https://evil.example' })).status).toBe(200);
     expect((await send('GET', {})).status).toBe(200);
@@ -34,7 +31,7 @@ describe('csrf: exact Origin allowlist (ALLOWED_ORIGINS)', () => {
     );
   });
 
-  it.each(WRITES)('allows %s from a listed preview origin on its own host', async (method) => {
+  it.each(WRITES)('allows %s on a preview host from that same host', async (method) => {
     const res = await send(
       method,
       { Origin: PREVIEW, 'Sec-Fetch-Site': 'same-origin' },
@@ -54,24 +51,18 @@ describe('csrf: exact Origin allowlist (ALLOWED_ORIGINS)', () => {
 
   it.each([
     ['another site', { Origin: 'https://evil.example' }],
-    ['an unlisted preview', { Origin: 'https://pr-43.esweet-web.pages.dev' }],
+    ['a preview of the site (another origin)', { Origin: PREVIEW }],
     ['a lookalike host (suffix)', { Origin: 'https://esweet.test.evil.example' }],
     ['a lookalike host (prefix)', { Origin: 'https://evilesweet.test' }],
     ['a trailing slash', { Origin: 'https://esweet.test/' }],
-    ['upper case (not exactly as listed)', { Origin: 'https://ESWEET.test' }],
+    ['upper case (not exactly our origin)', { Origin: 'https://ESWEET.test' }],
     ['plain http to our host', { Origin: 'http://esweet.test' }],
     ['another port', { Origin: 'https://esweet.test:8443' }],
     ['the opaque "null" origin', { Origin: 'null' }],
     ['two origins in one header', { Origin: `${SELF} ${PREVIEW}` }],
     ['no Origin and no Sec-Fetch-Site', {}],
-    [
-      'a listed Origin with Sec-Fetch-Site cross-site',
-      { Origin: SELF, 'Sec-Fetch-Site': 'cross-site' },
-    ],
-    [
-      'a listed Origin with Sec-Fetch-Site same-site',
-      { Origin: SELF, 'Sec-Fetch-Site': 'same-site' },
-    ],
+    ['our Origin with Sec-Fetch-Site cross-site', { Origin: SELF, 'Sec-Fetch-Site': 'cross-site' }],
+    ['our Origin with Sec-Fetch-Site same-site', { Origin: SELF, 'Sec-Fetch-Site': 'same-site' }],
   ])('refuses a POST from %s with FORBIDDEN', async (_case, headers) => {
     const res = await send('POST', headers);
 
@@ -79,36 +70,24 @@ describe('csrf: exact Origin allowlist (ALLOWED_ORIGINS)', () => {
     expect(await res.json()).toMatchObject({ error: { code: 'FORBIDDEN', field: null } });
   });
 
-  it('only the list counts: our own host is refused when it is not listed', async () => {
+  it('a preview host does not accept writes from the main site', async () => {
     const res = await send(
       'POST',
       { Origin: SELF, 'Sec-Fetch-Site': 'same-origin' },
-      { env: { APP_ENV: 'local', ALLOWED_ORIGINS: PREVIEW } },
+      { site: PREVIEW },
     );
     expect(res.status).toBe(403);
   });
 
-  it('fails closed when ALLOWED_ORIGINS is missing or empty: no write gets through', async () => {
-    const configs: Record<string, string>[] = [
-      { APP_ENV: 'local' },
-      { APP_ENV: 'local', ALLOWED_ORIGINS: '' },
-    ];
-    for (const config of configs) {
-      const res = await send(
-        'POST',
-        { Origin: SELF, 'Sec-Fetch-Site': 'same-origin' },
-        { env: config },
-      );
-      expect(res.status).not.toBe(200);
-      expect(res.status).toBeGreaterThanOrEqual(403);
-    }
+  it('allows a write with our Origin from a browser that sends no Sec-Fetch-Site', async () => {
+    expect((await send('POST', { Origin: SELF })).status).toBe(200);
   });
 
-  it('ignores spaces around listed origins', async () => {
-    const res = await send(
-      'POST',
-      { Origin: PREVIEW, 'Sec-Fetch-Site': 'same-origin' },
-      { site: PREVIEW, env: { APP_ENV: 'local', ALLOWED_ORIGINS: ` ${SELF} , ${PREVIEW} ` } },
+  it('needs no configuration: no origin setting exists to forget', async () => {
+    const res = await app.request(
+      `${SELF}/api/thing`,
+      { method: 'POST', headers: { Origin: SELF, 'Sec-Fetch-Site': 'same-origin' } },
+      {},
     );
     expect(res.status).toBe(200);
   });

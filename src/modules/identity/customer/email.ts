@@ -5,7 +5,13 @@
  */
 export type EmailCodePurpose = 'verify_email' | 'reset_password';
 
-export type EmailCodeMessage = { to: string; code: string; purpose: EmailCodePurpose };
+export type EmailCodeMessage = {
+  to: string;
+  code: string;
+  purpose: EmailCodePurpose;
+  /** How long the code lasts (CODE_MINUTES), for the email to state. */
+  expiresInMinutes: number;
+};
 
 export interface EmailSender {
   /** Throws if the provider refuses or can't be reached. */

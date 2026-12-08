@@ -1871,6 +1871,14 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
           }
         }
       }
@@ -2122,6 +2130,14 @@
           },
           "422": {
             "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

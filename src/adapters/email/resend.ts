@@ -35,7 +35,8 @@ export class ResendEmailSender implements EmailSender {
         subject: SUBJECTS[message.purpose],
         text:
           `${INTROS[message.purpose]}\n\n${message.code}\n\n` +
-          'It expires in 10 minutes. If you did not ask for it, you can ignore this email.',
+          `It expires in ${message.expiresInMinutes} minutes. ` +
+          'If you did not ask for it, you can ignore this email.',
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

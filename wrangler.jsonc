@@ -15,8 +15,12 @@
   // settings) stays with local tools. Each task adds the secret names it needs, in every env.
   "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY"] },
 
-  // Which deployment this is. Not inherited, so every environment sets its own.
-  // Code that must only run in some environments checks it and fails closed.
+  // Not inherited, so every environment sets all of its own; src/shared/wrangler-config.test.ts
+  // checks that each one has every var and secret the Worker reads. Locally they come from
+  // .dev.vars. APP_ENV says which deployment this is: code that must only run in some
+  // environments checks it and fails closed. GOOGLE_CLIENT_ID (public) is the audience every
+  // Google ID token must name; EMAIL_FROM is on a domain verified in Resend. Staging and preview
+  // must hold real values (the test refuses <PLACEHOLDERS>); production may wait for its domain.
   "vars": { "APP_ENV": "local" },
 
   // Daily jobs (src/jobs/scheduled.ts, DAILY_CRON): 02:30 UTC = 03:30 Lagos. Inherited by every
@@ -29,17 +33,32 @@
     "preview": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PREVIEW>" }],
       "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY"] },
-      "vars": { "APP_ENV": "preview" },
+      "vars": {
+        "APP_ENV": "preview",
+        "REQUIRE_PHONE_VERIFIED": "false",
+        "GOOGLE_CLIENT_ID": "516301800218-nui18aknv1akdmh5mjue22hnoumlgldh.apps.googleusercontent.com",
+        "EMAIL_FROM": "<EMAIL_FROM_STAGING>",
+      },
     },
     "staging": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0ec8d028377749bbbb49ddd184a6ad75" }],
       "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY"] },
-      "vars": { "APP_ENV": "staging" },
+      "vars": {
+        "APP_ENV": "staging",
+        "REQUIRE_PHONE_VERIFIED": "false",
+        "GOOGLE_CLIENT_ID": "516301800218-nui18aknv1akdmh5mjue22hnoumlgldh.apps.googleusercontent.com",
+        "EMAIL_FROM": "<EMAIL_FROM_STAGING>",
+      },
     },
     "production": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PRODUCTION>" }],
       "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY"] },
-      "vars": { "APP_ENV": "production" },
+      "vars": {
+        "APP_ENV": "production",
+        "REQUIRE_PHONE_VERIFIED": "false",
+        "GOOGLE_CLIENT_ID": "<GOOGLE_CLIENT_ID_PRODUCTION>",
+        "EMAIL_FROM": "<EMAIL_FROM_PRODUCTION>",
+      },
     },
   },
 }
