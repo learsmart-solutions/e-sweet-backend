@@ -24,6 +24,7 @@ export const CONFIG_KEYS = [
   'RESEND_API_KEY',
   'EMAIL_FROM',
   'EMAIL_REPLY_TO',
+  'PAYSTACK_SECRET_KEY',
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
@@ -106,4 +107,26 @@ export const resendConfigOf = (env: unknown): { apiKey: string; from: string; re
   if (replyTo === undefined || replyTo === '') throw new ConfigError('EMAIL_REPLY_TO', 'missing');
   if (typeof replyTo !== 'string') throw new ConfigError('EMAIL_REPLY_TO', 'invalid');
   return { apiKey, from, replyTo };
+};
+
+// sk_test_ or sk_live_ and the key itself (40 characters today).
+const PAYSTACK_SECRET_KEY = /^sk_(test|live)_[A-Za-z0-9]{20,}$/;
+
+/**
+ * Paystack's secret key: calls the API and checks webhook signatures. A live key is refused
+ * anywhere but production, and a test key in production (it would take test-card payments as
+ * real), so a key in the wrong environment fails loudly instead of moving money.
+ */
+export const paystackSecretKeyOf = (env: unknown): string => {
+  const value = read(env, 'PAYSTACK_SECRET_KEY');
+  if (value === undefined || value === '') {
+    throw new ConfigError('PAYSTACK_SECRET_KEY', 'missing');
+  }
+  const match = typeof value === 'string' ? PAYSTACK_SECRET_KEY.exec(value) : null;
+  if (!match) throw new ConfigError('PAYSTACK_SECRET_KEY', 'invalid');
+  const live = match[1] === 'live';
+  if (live !== (appEnvOf(env) === 'production')) {
+    throw new ConfigError('PAYSTACK_SECRET_KEY', 'invalid');
+  }
+  return value as string;
 };

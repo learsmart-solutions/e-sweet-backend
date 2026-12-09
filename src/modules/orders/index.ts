@@ -6,13 +6,17 @@ export {
   boardVersion,
   cleanUpIdempotencyKeys,
   createWebOrder,
+  findCustomerOrderForPayment,
+  findOrderForPayment,
   getCustomerOrder,
   listBoard,
   listCustomerOrders,
+  listUnpaidWebOrders,
   transition,
   transitionByCode,
   type BoardEntry,
   type OrderActor,
+  type PayableOrder,
 } from './service';
 export { DeliveryAddressSchema, OrderCodeParam, OrderStatusSchema } from './schemas';
 export {

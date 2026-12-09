@@ -1,4 +1,5 @@
 import { ResendEmailSender } from './adapters/email/resend';
+import { PaystackApi } from './adapters/paystack/paystack';
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
@@ -13,8 +14,9 @@ import {
 } from './modules/identity';
 import { kitchenRoutes } from './modules/kitchen';
 import { orderRoutes } from './modules/orders';
+import { paymentRoutes, type PaystackGateway } from './modules/payments';
 import { adminStoreRoutes, storeRoutes } from './modules/settings';
-import { googleClientIdOf, resendConfigOf } from './shared/config';
+import { googleClientIdOf, paystackSecretKeyOf, resendConfigOf } from './shared/config';
 import type { Clock } from './shared/time';
 
 /** Outside services the app talks to; tests pass fakes, the Worker uses the real ones. */
@@ -23,6 +25,8 @@ export type AppDeps = {
   google?: GoogleIdTokenVerifier;
   /** Tests fix the time (opening hours, sold out today); the Worker uses the system clock. */
   clock?: Clock;
+  /** Paystack's API (Initialize and Verify); the Worker uses the real one with PAYSTACK_SECRET_KEY. */
+  paystack?: PaystackGateway;
 };
 
 /** Builds the Worker's app. Tests build their own copies; the Worker uses the default export. */
@@ -44,6 +48,12 @@ export const buildApp = (deps: AppDeps = {}) =>
     api.route('/', checkoutRoutes({ clock: deps.clock }));
     api.route('/', orderRoutes({ clock: deps.clock }));
     api.route('/', kitchenRoutes());
+    api.route(
+      '/',
+      paymentRoutes({
+        paystack: (env) => deps.paystack ?? new PaystackApi(paystackSecretKeyOf(env)),
+      }),
+    );
   });
 
 const app = buildApp();

@@ -17,6 +17,7 @@ const SOURCES = {
   RESEND_API_KEY: 'secret',
   EMAIL_FROM: 'var',
   EMAIL_REPLY_TO: 'var',
+  PAYSTACK_SECRET_KEY: 'secret',
 } as const satisfies Record<ConfigKey, 'var' | 'secret' | 'binding'>;
 
 const keysFrom = (source: 'var' | 'secret' | 'binding') =>
