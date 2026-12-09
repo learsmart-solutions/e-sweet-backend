@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../shared/tx';
 import type { VerifiedTransaction } from './gateway';
-import { payments, webhookEvents, type PaymentStatus } from './tables';
+import { payments, webhookEvents, type ManualChannel, type PaymentStatus } from './tables';
 
 export type PaymentRow = typeof payments.$inferSelect;
 export type WebhookEventRow = typeof webhookEvents.$inferSelect;
@@ -212,7 +212,7 @@ export const listUnprocessedEvents = (
 export type ManualPaymentValues = {
   orderId: string;
   amountKobo: number;
-  channel: 'bank_transfer' | 'card';
+  channel: ManualChannel;
   confirmedByStaffId: string;
   payerName: string | null;
 };

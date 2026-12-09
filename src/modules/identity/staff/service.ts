@@ -4,7 +4,7 @@ import { record } from '../../audit';
 import type { Db } from '../../../shared/db';
 import { AppError } from '../../../shared/errors';
 import { logger } from '../../../shared/logger';
-import { withTx } from '../../../shared/tx';
+import { withTx, type Executor } from '../../../shared/tx';
 import { createStaffAuth } from './auth';
 import { hashPassword } from '../common/password';
 import {
@@ -12,6 +12,7 @@ import {
   countSignInAttempt,
   deleteExpiredSignInWindows,
   deleteSession,
+  findStaffNames,
   findUsableInvite,
   lockUsableInvite,
   markInviteAccepted,
@@ -110,6 +111,10 @@ export const authenticate = async (ctx: AuthContext, headers: Headers): Promise<
   if (activity.stale) await touchSession(ctx.db, result.session.id);
   return toStaff(result.user);
 };
+
+/** Full names of staff members by id, for showing who did what (e.g. the counter totals). */
+export const staffNames = (db: Executor, ids: readonly string[]): Promise<Map<string, string>> =>
+  findStaffNames(db, ids);
 
 /** Deletes sign-in counters whose window has ended. Safe to run at any time, or twice. */
 export const cleanUpSignInCounters = (db: Db): Promise<number> => deleteExpiredSignInWindows(db);
