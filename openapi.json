@@ -616,6 +616,17 @@
         "required": ["email", "code"],
         "additionalProperties": false
       },
+      "AuthStart": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "type": "string",
+            "enum": ["create_password", "enter_password", "use_google"],
+            "description": "create_password: no account, or one whose email was never verified (sign-up replaces it). enter_password: a verified account with a password. use_google: Google only."
+          }
+        },
+        "required": ["next"]
+      },
       "EmailOnlyRequest": {
         "type": "object",
         "properties": { "email": { "type": "string" } },
@@ -2166,6 +2177,55 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/start": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Email-first sign-in: which screen comes next for this email",
+        "description": "Call it when the customer taps Continue after typing their email. create_password: show sign-up; enter_password: show login; use_google: show the Google button. The other routes still answer EMAIL_TAKEN, USE_GOOGLE and EMAIL_NOT_VERIFIED if the account changed in between.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmailOnlyRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The next step.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthStart" }
               }
             }
           },
