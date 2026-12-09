@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ConfigError,
+  alertConfigOf,
   appEnvOf,
   authSecretOf,
   databaseUrlOf,
@@ -145,6 +146,30 @@ describe('resendConfigOf', () => {
       expect(error.problem).toBe('invalid');
     },
   );
+});
+
+describe('alertConfigOf', () => {
+  it('reads ALERT_EMAIL and tags alert subjects with the environment outside production', () => {
+    const vars = { ALERT_EMAIL: 'alerts@esweet.test' };
+    expect(alertConfigOf({ ...vars, APP_ENV: 'production' })).toEqual({
+      alertEmail: 'alerts@esweet.test',
+      subjectTag: '',
+    });
+    expect(alertConfigOf({ ...vars, APP_ENV: 'staging' }).subjectTag).toBe('[staging] ');
+    expect(alertConfigOf({ ...vars, APP_ENV: 'preview' }).subjectTag).toBe('[preview] ');
+  });
+
+  it('names ALERT_EMAIL when it is missing, empty or not a string', () => {
+    for (const [value, problem] of [
+      [undefined, 'missing'],
+      ['', 'missing'],
+      [42, 'invalid'],
+    ] as const) {
+      const error = failure(() => alertConfigOf({ ALERT_EMAIL: value, APP_ENV: 'staging' }));
+      expect(error.key).toBe('ALERT_EMAIL');
+      expect(error.problem).toBe(problem);
+    }
+  });
 });
 
 describe('paystackSecretKeyOf', () => {

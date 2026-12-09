@@ -5,8 +5,18 @@ import {
 } from '../modules/identity';
 import { sendDueNotifications, type NotificationSender } from '../modules/notifications';
 import { cleanUpIdempotencyKeys } from '../modules/orders';
-import { expireUnpaidOrders, retryWebhookEvents, type PaystackGateway } from '../modules/payments';
-import { databaseUrlOf, paystackSecretKeyOf, resendConfigOf } from '../shared/config';
+import {
+  expireUnpaidOrders,
+  retryWebhookEvents,
+  succeededPaymentOf,
+  type PaystackGateway,
+} from '../modules/payments';
+import {
+  alertConfigOf,
+  databaseUrlOf,
+  paystackSecretKeyOf,
+  resendConfigOf,
+} from '../shared/config';
 import { ResendEmailSender } from '../adapters/email/resend';
 import { PaystackApi } from '../adapters/paystack/paystack';
 import { createRequestDb, type Db } from '../shared/db';
@@ -24,8 +34,8 @@ export const NOTIFICATIONS_CRON = '* * * * *';
 /** What a job may use besides the database. Built lazily: a job that needs none reads no secret. */
 export type JobDeps = {
   paystack: () => PaystackGateway;
-  /** The sender, and support's address for alerts (EMAIL_REPLY_TO, support@ on the live site). */
-  email: () => { sender: NotificationSender; supportEmail: string };
+  /** The sender, where payment alerts go (ALERT_EMAIL), and their subject tag outside production. */
+  email: () => { sender: NotificationSender; alertEmail: string; subjectTag: string };
 };
 
 type Job = { name: string; run: (db: Db, deps: JobDeps) => Promise<number> };
@@ -45,8 +55,13 @@ const JOBS: Record<string, readonly Job[]> = {
     {
       name: 'send_notifications',
       run: (db, deps) => {
-        const { sender, supportEmail } = deps.email();
-        return sendDueNotifications(db, sender, { customerEmail: customerEmailOf, supportEmail });
+        const { sender, alertEmail, subjectTag } = deps.email();
+        return sendDueNotifications(db, sender, {
+          customerEmail: customerEmailOf,
+          alertEmail,
+          paymentOf: succeededPaymentOf,
+          subjectTag,
+        });
       },
     },
   ],
@@ -74,7 +89,7 @@ export const runScheduled = async (
       deps.email ??
       (() => {
         const config = resendConfigOf(env);
-        return { sender: new ResendEmailSender(config), supportEmail: config.replyTo };
+        return { sender: new ResendEmailSender(config), ...alertConfigOf(env) };
       }),
   };
   let failed: unknown;

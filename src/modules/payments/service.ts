@@ -1,6 +1,6 @@
 import * as audit from '../audit';
 import { staffNames } from '../identity';
-import { queuePaymentAlert } from '../notifications';
+import { queuePaymentAlert, type PaidWith } from '../notifications';
 import {
   findCounterOrderForPayment,
   findCustomerOrderForPayment,
@@ -16,12 +16,13 @@ import { AppError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { kobo, subtract } from '../../shared/money';
 import { lagosDayRangeUtc } from '../../shared/time';
-import { withTx } from '../../shared/tx';
+import { withTx, type Executor } from '../../shared/tx';
 import type { PaystackGateway, VerifiedTransaction } from './gateway';
 import {
   closePendingPayment,
   countEventAttempt,
   counterTotalsBetween,
+  findSucceededPayment,
   insertManualPayment,
   findLatestPayment,
   findPaystackPayment,
@@ -457,6 +458,10 @@ export const confirmManualPayment = async (
   logger.info({ event: 'payment_succeeded', entityType: 'order', entityId: order.id });
   return getCounterOrder(db, code);
 };
+
+/** How an order was paid (provider, channel, reference, amount), for a refund alert. */
+export const succeededPaymentOf = (db: Executor, orderId: string): Promise<PaidWith | undefined> =>
+  findSucceededPayment(db, orderId);
 
 /** Counter money confirmed on one Lagos day, by channel and by staff member, for the end-of-day check. */
 export const counterTotals = async (db: Db, date: string) => {

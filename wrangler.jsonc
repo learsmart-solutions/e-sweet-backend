@@ -20,7 +20,7 @@
   // .dev.vars. APP_ENV says which deployment this is: code that must only run in some
   // environments checks it and fails closed. GOOGLE_CLIENT_ID (public) is the audience every
   // Google ID token must name; EMAIL_FROM is on a domain verified in Resend, and replies go to
-  // EMAIL_REPLY_TO. Staging and preview must hold real values (the test refuses <PLACEHOLDERS>);
+  // EMAIL_REPLY_TO; payment alerts go to ALERT_EMAIL. Staging and preview must hold real values (the test refuses <PLACEHOLDERS>);
   // production may wait for its domain.
   "vars": { "APP_ENV": "local" },
 
@@ -40,6 +40,7 @@
         "GOOGLE_CLIENT_ID": "516301800218-nui18aknv1akdmh5mjue22hnoumlgldh.apps.googleusercontent.com",
         "EMAIL_FROM": "e'sweet <codes@mail.e-sweet.ng>",
         "EMAIL_REPLY_TO": "support@e-sweet.ng",
+        "ALERT_EMAIL": "support@e-sweet.ng",
       },
     },
     "staging": {
@@ -51,6 +52,7 @@
         "GOOGLE_CLIENT_ID": "516301800218-nui18aknv1akdmh5mjue22hnoumlgldh.apps.googleusercontent.com",
         "EMAIL_FROM": "e'sweet <codes@mail.e-sweet.ng>",
         "EMAIL_REPLY_TO": "support@e-sweet.ng",
+        "ALERT_EMAIL": "support@e-sweet.ng",
       },
     },
     "production": {
@@ -62,6 +64,7 @@
         "GOOGLE_CLIENT_ID": "<GOOGLE_CLIENT_ID_PRODUCTION>",
         "EMAIL_FROM": "<EMAIL_FROM_PRODUCTION>",
         "EMAIL_REPLY_TO": "<EMAIL_REPLY_TO_PRODUCTION>",
+        "ALERT_EMAIL": "support@e-sweet.ng",
       },
     },
   },

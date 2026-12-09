@@ -275,6 +275,7 @@ const queueMessagesFor = async (
       key: `order:${order.id}`,
       reason: to === 'rejected' ? 'REJECTED_AFTER_PAYMENT' : 'CANCELLED_AFTER_PAYMENT',
       orderCode: order.code,
+      orderId: order.id,
       amountKobo: order.totalKobo,
       reference: null,
     });
