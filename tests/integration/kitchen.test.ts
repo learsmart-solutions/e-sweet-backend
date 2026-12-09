@@ -416,7 +416,8 @@ describe('delivery and pickup moves', () => {
     expect(await statusOf(pickup)).toBe('ready');
 
     const delivery = await readyOrder();
-    expect((await act('dispatcher', delivery, 'collected')).status).toBe(409);
+    // Collected is the counter's move (a driver gets 403 for it, in "who may do what").
+    expect((await act('counter', delivery, 'collected')).status).toBe(409);
     expect(await statusOf(delivery)).toBe('ready');
   });
 
