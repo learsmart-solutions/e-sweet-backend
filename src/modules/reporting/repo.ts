@@ -1,0 +1,41 @@
+import { and, gte, lt, sql } from 'drizzle-orm';
+import type { Executor } from '../../shared/tx';
+import { reportPaidOrders as v } from './tables';
+
+export type PaidOrderGroup = {
+  source: string;
+  fulfilmentType: string;
+  provider: string;
+  channel: string;
+  /** Rejected or cancelled after payment: the money is refunded, not revenue. */
+  refunded: boolean;
+  count: number;
+  totalKobo: number;
+};
+
+/** Orders paid in [start, end), grouped by source, fulfilment, payment and refund. */
+export const paidOrderGroups = async (
+  db: Executor,
+  start: Date,
+  end: Date,
+): Promise<PaidOrderGroup[]> => {
+  const refunded = sql<boolean>`${v.status} in ('rejected', 'cancelled')`;
+  const rows = await db
+    .select({
+      source: v.source,
+      fulfilmentType: v.fulfilmentType,
+      provider: sql<string>`coalesce(${v.paymentProvider}, 'none')`,
+      channel: sql<string>`coalesce(${v.paymentChannel}, 'unknown')`,
+      refunded,
+      count: sql<string>`count(*)`,
+      totalKobo: sql<string>`coalesce(sum(${v.totalKobo}), 0)`,
+    })
+    .from(v)
+    .where(and(gte(v.receivedAt, start), lt(v.receivedAt, end)))
+    .groupBy(v.source, v.fulfilmentType, v.paymentProvider, v.paymentChannel, refunded);
+  return rows.map((row) => ({
+    ...row,
+    count: Number(row.count),
+    totalKobo: Number(row.totalKobo),
+  }));
+};
