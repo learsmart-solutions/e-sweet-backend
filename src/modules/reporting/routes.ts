@@ -10,8 +10,9 @@ const dailyReportRoute = createRoute({
   tags: ['Admin'],
   summary: 'The owner’s totals for one Lagos day: orders, revenue and refunds',
   description:
-    'Orders count on the day they were paid. Revenue leaves out orders rejected or cancelled ' +
-    'after payment, which are shown as refunds.',
+    'Orders count on the day they were paid. Orders rejected or cancelled after payment are ' +
+    'counted only under refunds, not in orders, revenue or the breakdowns. Payments flagged for ' +
+    'support (paid after expiry or after the order closed) are emailed to support and not counted.',
   security: [{ staffSession: [] }],
   middleware: [noStore(), requireStaff(), requireRole('admin')] as const,
   request: { query: DailyReportQuery },
