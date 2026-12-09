@@ -22,6 +22,7 @@ import {
   insertManualPayment,
   findLatestPayment,
   findPaystackPayment,
+  findLiveAttemptForSweep,
   findPendingPaystackPayment,
   findWebhookEvent,
   insertPendingPayment,
@@ -45,6 +46,10 @@ export const STALE_ATTEMPT_SECONDS = 60;
 /** After this many tries an event stays for someone to look at, and the sweeper stops. */
 export const MAX_EVENT_ATTEMPTS = 20;
 const SWEEP_BATCH = 100;
+/** A charge Paystack still reports in flight (transfer, USSD) is never expired before this. */
+export const IN_FLIGHT_CAP_MINUTES = 120;
+/** Paystack's statuses for a charge that may still succeed. */
+const IN_FLIGHT = new Set(['ongoing', 'pending', 'processing', 'queued']);
 
 /** Why a reference did not pay an order. Stored on the webhook event and logged. */
 export type SettleProblem =
@@ -309,15 +314,23 @@ export const retryWebhookEvents = async (db: Db, gateway: PaystackGateway): Prom
 };
 
 /**
- * Expires web orders still awaiting payment UNPAID_ORDER_MINUTES after they were placed. Paystack
- * is asked first about a live checkout, so a late payment pays the order instead; while Paystack
- * can't be asked, the order is left for the next run. Returns how many it expired. Safe to run twice.
+ * Expires web and counter orders still awaiting payment. An order that never reached checkout expires
+ * UNPAID_ORDER_MINUTES after it was placed; one with a live checkout, UNPAID_ORDER_MINUTES after the
+ * checkout started. Paystack is asked first, so a late payment pays the order instead; a charge it
+ * still reports in flight (transfer, USSD) is left until IN_FLIGHT_CAP_MINUTES after the checkout
+ * started; while Paystack can't be asked, the order is left for the next run. Returns how many it
+ * expired. Safe to run twice.
  */
 export const expireUnpaidOrders = async (db: Db, gateway: PaystackGateway): Promise<number> => {
   let expired = 0;
   for (const orderId of await listUnpaidOrders(db, UNPAID_ORDER_MINUTES, SWEEP_BATCH)) {
-    const live = await findPendingPaystackPayment(db, orderId, STALE_ATTEMPT_SECONDS);
+    const live = await findLiveAttemptForSweep(db, orderId, {
+      recent: UNPAID_ORDER_MINUTES,
+      cap: IN_FLIGHT_CAP_MINUTES,
+    });
     if (live) {
+      // The 30 minutes run from the checkout, not from when the order was placed.
+      if (live.recent) continue;
       let verified: VerifiedTransaction | null;
       try {
         verified = await gateway.verify(live.reference);
@@ -325,6 +338,7 @@ export const expireUnpaidOrders = async (db: Db, gateway: PaystackGateway): Prom
         logger.warn({ event: 'paystack_unavailable', entityType: 'payment', entityId: live.id });
         continue;
       }
+      if (verified && IN_FLIGHT.has(verified.status) && !live.pastCap) continue;
       const outcome = await settleVerified(db, live, verified);
       if (outcome === 'paid' || outcome === 'already_paid' || outcome === 'retry') continue;
     }
