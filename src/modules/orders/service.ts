@@ -275,6 +275,7 @@ const queueMessagesFor = async (
       key: `order:${order.id}`,
       reason: to === 'rejected' ? 'REJECTED_AFTER_PAYMENT' : 'CANCELLED_AFTER_PAYMENT',
       orderCode: order.code,
+      orderId: order.id,
       amountKobo: order.totalKobo,
       reference: null,
     });
@@ -386,9 +387,12 @@ export const findOrderForPayment = async (
   return row && payable(row);
 };
 
-/** Web and counter orders still awaiting payment `minutes` after they were placed, oldest first. */
-export const listUnpaidOrders = (db: Executor, minutes: number, limit = 100): Promise<string[]> =>
-  listUnpaidOrderIds(db, minutes, limit);
+/** Orders still awaiting payment past their source's limit (web or counter), oldest first. */
+export const listUnpaidOrders = (
+  db: Executor,
+  minutes: { web: number; counter: number },
+  limit = 100,
+): Promise<string[]> => listUnpaidOrderIds(db, minutes, limit);
 
 /** The staff member placing or handling a counter order. */
 export type CounterStaff = { id: string; role: string };

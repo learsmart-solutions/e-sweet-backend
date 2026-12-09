@@ -19,6 +19,10 @@ import {
 export const PAYMENT_PROVIDERS = ['paystack', 'manual'] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
+/** How counter money arrives; cash change goes back to the customer, so only the total is kept. */
+export const MANUAL_CHANNELS = ['bank_transfer', 'card', 'cash'] as const;
+export type ManualChannel = (typeof MANUAL_CHANNELS)[number];
+
 export const PAYMENT_STATUSES = ['pending', 'succeeded', 'failed', 'abandoned'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
@@ -71,7 +75,7 @@ export const payments = pgTable(
     // One live attempt per order: a double tap finds it instead of starting a second.
     check(
       'payments_manual_chk',
-      sql`${t.provider} <> 'manual' or (${t.status} = 'succeeded' and ${t.confirmedByStaffId} is not null and ${t.channel} in ('bank_transfer','card'))`,
+      sql`${t.provider} <> 'manual' or (${t.status} = 'succeeded' and ${t.confirmedByStaffId} is not null and ${t.channel} in ('bank_transfer','card','cash'))`,
     ),
     check(
       'payments_payer_name_len_chk',

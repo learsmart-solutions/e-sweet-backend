@@ -63,7 +63,8 @@
                   "ITEM_UNAVAILABLE",
                   "ORDER_NOT_PAYABLE",
                   "PAYMENT_IN_PROGRESS",
-                  "AMOUNT_BELOW_TOTAL"
+                  "AMOUNT_BELOW_TOTAL",
+                  "AMOUNT_ABOVE_TOTAL"
                 ]
               },
               "message": {
@@ -1091,14 +1092,14 @@
         "properties": {
           "channel": {
             "type": "string",
-            "enum": ["bank_transfer", "card"],
-            "description": "How the money came: a transfer to the business account, or a card on the POS."
+            "enum": ["bank_transfer", "card", "cash"],
+            "description": "How the money came: a transfer to the business account, a card on the POS, or cash at the window."
           },
           "amountReceivedKobo": {
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 10000000000,
-            "description": "What the POS or bank app shows arrived, in kobo; at least the order total.",
+            "description": "In kobo: what the POS or bank app shows arrived, or for cash what the customer handed over. At least the order total and at most ₦10,000 over it. For cash, the order total is recorded and the rest is change.",
             "example": 730000
           },
           "payerName": { "type": "string", "minLength": 1, "maxLength": 100 }
@@ -1129,10 +1130,11 @@
               "type": "object",
               "properties": {
                 "staffId": { "type": "string" },
+                "staffName": { "type": "string" },
                 "count": { "type": "integer" },
                 "totalKobo": { "type": "integer" }
               },
-              "required": ["staffId", "count", "totalKobo"]
+              "required": ["staffId", "staffName", "count", "totalKobo"]
             }
           }
         },
@@ -3449,7 +3451,7 @@
             }
           },
           "422": {
-            "description": "AMOUNT_BELOW_TOTAL (field amountReceivedKobo), or VALIDATION_ERROR.",
+            "description": "AMOUNT_BELOW_TOTAL or AMOUNT_ABOVE_TOTAL (field amountReceivedKobo), or VALIDATION_ERROR.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

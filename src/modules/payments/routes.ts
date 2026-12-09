@@ -124,7 +124,9 @@ const confirmManualRoute = createRoute({
     ...counterErrors,
     404: errorResponse('NOT_FOUND, also for a web order.'),
     409: errorResponse('ORDER_NOT_PAYABLE: already paid, cancelled or expired.'),
-    422: errorResponse('AMOUNT_BELOW_TOTAL (field amountReceivedKobo), or VALIDATION_ERROR.'),
+    422: errorResponse(
+      'AMOUNT_BELOW_TOTAL or AMOUNT_ABOVE_TOTAL (field amountReceivedKobo), or VALIDATION_ERROR.',
+    ),
   },
 });
 

@@ -24,6 +24,7 @@ export const CONFIG_KEYS = [
   'RESEND_API_KEY',
   'EMAIL_FROM',
   'EMAIL_REPLY_TO',
+  'ALERT_EMAIL',
   'PAYSTACK_SECRET_KEY',
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
@@ -107,6 +108,20 @@ export const resendConfigOf = (env: unknown): { apiKey: string; from: string; re
   if (replyTo === undefined || replyTo === '') throw new ConfigError('EMAIL_REPLY_TO', 'missing');
   if (typeof replyTo !== 'string') throw new ConfigError('EMAIL_REPLY_TO', 'invalid');
   return { apiKey, from, replyTo };
+};
+
+/**
+ * Where payment alerts go (ALERT_EMAIL: support@ in production, a team inbox elsewhere), and the
+ * tag their subject starts with outside production ("[staging] "), so a test payment never reads
+ * like a real refund.
+ */
+export const alertConfigOf = (env: unknown): { alertEmail: string; subjectTag: string } => {
+  const alertEmail = read(env, 'ALERT_EMAIL');
+  if (alertEmail === undefined || alertEmail === '')
+    throw new ConfigError('ALERT_EMAIL', 'missing');
+  if (typeof alertEmail !== 'string') throw new ConfigError('ALERT_EMAIL', 'invalid');
+  const appEnv = appEnvOf(env);
+  return { alertEmail, subjectTag: appEnv === 'production' ? '' : `[${appEnv}] ` };
 };
 
 // sk_test_ or sk_live_ and the key itself (40 characters today).
