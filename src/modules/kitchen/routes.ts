@@ -5,7 +5,7 @@ import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../http/o
 import { noStore, requireRole, requireStaff, type Staff, type StaffRole } from '../identity';
 import { OrderCodeParam } from '../orders';
 import { AppError } from '../../shared/errors';
-import { BoardOrderSchema, BoardQuery, BoardSchema, RejectBody } from './schemas';
+import { BoardOrderSchema, BoardQuery, BoardSchema, ReasonBody } from './schemas';
 import { getBoard, moveOrder, type BoardAction } from './service';
 
 const staffAuth = [{ staffSession: [] }];
@@ -14,14 +14,20 @@ const json = <T>(schema: T, description: string) => ({
   content: { 'application/json': { schema } },
 });
 
-/** Who may make each move (docs/decisions/2026-12-07-kitchen-board.md). */
+/**
+ * Who may make each move, as the shop runs it (agreed on #21): the counter sends an order to the
+ * kitchen (accept) or turns it away, the kitchen does too and marks it ready; the driver's
+ * "Picked up" is out-for-delivery, and only drivers deliver or report a failed delivery; pickup
+ * orders are handed over at the counter.
+ */
 const MOVE_ROLES: Record<BoardAction, [StaffRole, ...StaffRole[]]> = {
-  accept: ['kitchen', 'admin'],
+  accept: ['counter', 'kitchen', 'admin'],
+  reject: ['counter', 'kitchen', 'admin'],
   ready: ['kitchen', 'admin'],
-  reject: ['kitchen', 'admin'],
   'out-for-delivery': ['dispatcher', 'admin'],
   delivered: ['dispatcher', 'admin'],
-  collected: ['counter', 'dispatcher', 'admin'],
+  'delivery-failed': ['dispatcher', 'admin'],
+  collected: ['counter', 'admin'],
 };
 
 const SUMMARIES: Record<BoardAction, string> = {
@@ -31,6 +37,8 @@ const SUMMARIES: Record<BoardAction, string> = {
   'out-for-delivery': 'Send a delivery order out (ready → out_for_delivery)',
   delivered: 'Mark a delivery order delivered (out_for_delivery → completed)',
   collected: 'Hand over a pickup order (ready → completed)',
+  'delivery-failed':
+    'A delivery that could not be made, with a reason (out_for_delivery → cancelled)',
 };
 
 /** The signed-in staff member; requireStaff has run. */
@@ -84,19 +92,25 @@ const moveRoute = (action: Exclude<BoardAction, 'reject'>) =>
     responses: moveResponses,
   });
 
-const rejectRoute = createRoute({
-  method: 'post',
-  path: '/kitchen/orders/{code}/reject',
-  tags: ['Kitchen'],
-  summary: SUMMARIES.reject,
-  description:
-    `Roles: ${MOVE_ROLES.reject.join(', ')}. A paid web order that is rejected must be refunded ` +
-    'in the Paystack dashboard.',
-  security: staffAuth,
-  middleware: [noStore(), csrf(), requireStaff(), requireRole(...MOVE_ROLES.reject)] as const,
-  request: { params: OrderCodeParam, body: jsonBody(RejectBody) },
-  responses: moveResponses,
-});
+const REASON_NOTES: Record<'reject' | 'delivery-failed', string> = {
+  reject: 'A paid web order that is rejected must be refunded in the Paystack dashboard.',
+  'delivery-failed':
+    'For delivery orders only. The order leaves the board; a paid order must be refunded in the ' +
+    'Paystack dashboard.',
+};
+
+const reasonRoute = (action: 'reject' | 'delivery-failed') =>
+  createRoute({
+    method: 'post',
+    path: `/kitchen/orders/{code}/${action}`,
+    tags: ['Kitchen'],
+    summary: SUMMARIES[action],
+    description: `Roles: ${MOVE_ROLES[action].join(', ')}. ${REASON_NOTES[action]}`,
+    security: staffAuth,
+    middleware: [noStore(), csrf(), requireStaff(), requireRole(...MOVE_ROLES[action])] as const,
+    request: { params: OrderCodeParam, body: jsonBody(ReasonBody) },
+    responses: moveResponses,
+  });
 
 const MOVES = ['accept', 'ready', 'out-for-delivery', 'delivered', 'collected'] as const;
 
@@ -119,18 +133,20 @@ export const kitchenRoutes = () => {
     );
   }
 
-  routes.openapi(rejectRoute, async (c) =>
-    c.json(
-      await moveOrder(
-        await c.var.getDb(),
-        staffOf(c),
-        c.req.valid('param').code,
-        'reject',
-        c.req.valid('json').reason,
+  for (const action of ['reject', 'delivery-failed'] as const) {
+    routes.openapi(reasonRoute(action), async (c) =>
+      c.json(
+        await moveOrder(
+          await c.var.getDb(),
+          staffOf(c),
+          c.req.valid('param').code,
+          action,
+          c.req.valid('json').reason,
+        ),
+        200,
       ),
-      200,
-    ),
-  );
+    );
+  }
 
   return routes;
 };

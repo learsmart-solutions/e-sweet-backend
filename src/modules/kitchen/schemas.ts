@@ -57,6 +57,7 @@ export const BoardSchema = z
   .openapi('KitchenBoard');
 export type Board = z.infer<typeof BoardSchema>;
 
-export const RejectBody = z
+/** Reject and failed delivery must say why (e.g. "Out of rice", "customer unreachable"). */
+export const ReasonBody = z
   .object({ reason: z.string().trim().min(1, 'Give a reason.').max(300) })
-  .openapi('RejectOrderRequest');
+  .openapi('MoveReasonRequest');

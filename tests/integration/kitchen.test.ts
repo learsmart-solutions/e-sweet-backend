@@ -353,6 +353,55 @@ describe('delivery and pickup moves', () => {
     expect(await delivered.json()).toMatchObject({ code, status: 'completed' });
   });
 
+  it('the counter sends an order to the kitchen and hands it over when collected', async () => {
+    const code = await paid(pickupBody);
+    expect((await act('counter', code, 'accept')).status).toBe(200);
+    expect((await act('kitchen', code, 'ready')).status).toBe(200);
+    expect((await act('counter', code, 'collected')).status).toBe(200);
+    expect(await statusOf(code)).toBe('completed');
+  });
+
+  it('the counter can turn a paid order away, with a reason', async () => {
+    const code = await paid();
+    expect((await act('counter', code, 'reject', { reason: 'Closing early' })).status).toBe(200);
+    expect(await statusOf(code)).toBe('rejected');
+  });
+
+  it('a failed delivery needs a reason, cancels the order with it, and takes it off the board', async () => {
+    const code = await readyOrder();
+    expect((await act('dispatcher', code, 'out-for-delivery')).status).toBe(200);
+    expect((await act('dispatcher', code, 'delivery-failed')).status).toBe(422);
+    for (const body of [{}, { reason: '  ' }]) {
+      const res = await act('dispatcher', code, 'delivery-failed', body);
+      expect(res.status).toBe(422);
+      expect((await errorOf(res)).field).toBe('reason');
+    }
+    expect(await statusOf(code)).toBe('out_for_delivery');
+
+    const res = await act('dispatcher', code, 'delivery-failed', {
+      reason: 'Customer unreachable',
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ code, status: 'cancelled' });
+    const row = await conn.client.query('select status, close_reason from orders where code = $1', [
+      code,
+    ]);
+    expect(row.rows[0]).toEqual({ status: 'cancelled', close_reason: 'Customer unreachable' });
+    expect((await boardOf('dispatcher')).orders.map((o) => o.code)).not.toContain(code);
+  });
+
+  it('refuses a failed delivery for an order not out for delivery, or a pickup order', async () => {
+    const delivery = await readyOrder();
+    const notOut = await act('dispatcher', delivery, 'delivery-failed', { reason: 'x' });
+    expect(notOut.status).toBe(409);
+    expect((await errorOf(notOut)).code).toBe('INVALID_STATE_TRANSITION');
+    expect(await statusOf(delivery)).toBe('ready');
+
+    const pickup = await readyOrder(pickupBody);
+    expect((await act('admin', pickup, 'delivery-failed', { reason: 'x' })).status).toBe(409);
+    expect(await statusOf(pickup)).toBe('ready');
+  });
+
   it('the counter hands over a pickup order: collected', async () => {
     const code = await readyOrder(pickupBody);
     const res = await act('counter', code, 'collected');
@@ -387,12 +436,13 @@ describe('who may do what', () => {
   // Each move with the roles that may NOT make it. The order is put in the move's from-status
   // first, so a 403 here can only come from the role check.
   const refused: [action: string, from: OrderStatus, fulfilment: 'pickup' | 'delivery', Who[]][] = [
-    ['accept', 'received', 'delivery', ['counter', 'dispatcher']],
-    ['reject', 'received', 'delivery', ['counter', 'dispatcher']],
+    ['accept', 'received', 'delivery', ['dispatcher']],
+    ['reject', 'received', 'delivery', ['dispatcher']],
     ['ready', 'preparing', 'delivery', ['counter', 'dispatcher']],
     ['out-for-delivery', 'ready', 'delivery', ['kitchen', 'counter']],
     ['delivered', 'out_for_delivery', 'delivery', ['kitchen', 'counter']],
-    ['collected', 'ready', 'pickup', ['kitchen']],
+    ['delivery-failed', 'out_for_delivery', 'delivery', ['kitchen', 'counter']],
+    ['collected', 'ready', 'pickup', ['kitchen', 'dispatcher']],
   ];
 
   const orderIn = async (status: OrderStatus, fulfilment: 'pickup' | 'delivery') => {
@@ -413,7 +463,12 @@ describe('who may do what', () => {
     it(`refuses ${action} for ${roles.join(' and ')}, and changes nothing`, async () => {
       const code = await orderIn(from, fulfilment);
       for (const who of roles) {
-        const res = await act(who, code, action, action === 'reject' ? { reason: 'x' } : undefined);
+        const res = await act(
+          who,
+          code,
+          action,
+          ['reject', 'delivery-failed'].includes(action) ? { reason: 'x' } : undefined,
+        );
         expect(res.status, who).toBe(403);
         expect((await errorOf(res)).code).toBe('FORBIDDEN');
       }

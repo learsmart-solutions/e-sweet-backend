@@ -15,7 +15,7 @@ import type { Board, BoardOrder } from './schemas';
  * Each move staff make from the board, with the one status it starts from. A tap on a stale
  * screen (or a second tap) finds the order elsewhere and is refused, so no step is ever skipped:
  * delivered and collected both end in completed, but only from their own status.
- * Who may make each move is checked by the routes (docs/decisions/2026-12-07-kitchen-board.md).
+ * Who may make each move is checked by the routes (MOVE_ROLES in routes.ts).
  */
 export const BOARD_ACTIONS = {
   accept: { from: 'received', to: 'preparing' },
@@ -24,6 +24,7 @@ export const BOARD_ACTIONS = {
   'out-for-delivery': { from: 'ready', to: 'out_for_delivery' },
   delivered: { from: 'out_for_delivery', to: 'completed' },
   collected: { from: 'ready', to: 'completed' },
+  'delivery-failed': { from: 'out_for_delivery', to: 'cancelled' },
 } as const satisfies Record<string, { from: OrderStatus; to: OrderStatus }>;
 export type BoardAction = keyof typeof BOARD_ACTIONS;
 
