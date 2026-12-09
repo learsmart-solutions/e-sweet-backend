@@ -148,10 +148,20 @@ const eventFor = (reference: string) =>
     [reference],
   );
 
-/** As if the order had been placed this many minutes earlier. */
-const ageOrder = (code: string, minutes: number) =>
-  conn.client.query(
+/** As if the order, and any checkout already started for it, were this many minutes older. */
+const ageOrder = async (code: string, minutes: number) => {
+  await conn.client.query(
     `update orders set created_at = created_at - make_interval(mins => $2) where code = $1`,
+    [code, minutes],
+  );
+  await ageCheckout(code, minutes);
+};
+
+/** As if the order's checkout had been started this many minutes earlier. */
+const ageCheckout = (code: string, minutes: number) =>
+  conn.client.query(
+    `update payments set created_at = created_at - make_interval(mins => $2)
+     where order_id = (select id from orders where code = $1)`,
     [code, minutes],
   );
 
@@ -449,6 +459,22 @@ describe('POST /api/payments/paystack/webhook', () => {
     expect(await paymentsOf(code)).toMatchObject([{ status: 'succeeded' }]);
   });
 
+  it('acknowledges a signed charge.success it cannot read (200), storing and paying nothing', async () => {
+    const { cookie, code } = await customerWithOrder();
+    const reference = await startCheckout(cookie, code);
+    paystack.pay(reference);
+    for (const body of [
+      chargeSuccessBody('a reference in another format!', DELIVERY_TOTAL),
+      JSON.stringify({ event: 'charge.success', data: {} }),
+      'not json',
+    ]) {
+      expect((await webhook(body)).status).toBe(200);
+    }
+    expect(await count('select count(*) as n from webhook_events')).toBe(0);
+    expect(paystack.verified).toHaveLength(0);
+    expect(await orderStatus(code)).toBe('awaiting_payment');
+  });
+
   it('ignores other events (200, no change)', async () => {
     const { cookie, code } = await customerWithOrder();
     const reference = await startCheckout(cookie, code);
@@ -593,6 +619,47 @@ describe('expireUnpaidOrders (cron)', () => {
     expect(await expireUnpaidOrders(conn.db, paystack)).toBe(1);
     expect(await orderStatus(code)).toBe('expired');
     expect(await paymentsOf(code)).toMatchObject([{ status: 'abandoned' }]);
+  });
+
+  it('counts the 30 minutes from the checkout, not from when the order was placed', async () => {
+    const { cookie, code } = await customerWithOrder();
+    await ageOrder(code, 25);
+    const reference = await startCheckout(cookie, code);
+    paystack.answer(reference, 'abandoned');
+    await ageOrder(code, 10); // placed 35 minutes ago, checkout 10 minutes ago
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(0);
+    expect(paystack.verified).toHaveLength(0);
+    await ageCheckout(code, 21); // checkout 31 minutes ago
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(1);
+    expect(await orderStatus(code)).toBe('expired');
+  });
+
+  it.each(['ongoing', 'pending', 'processing', 'queued'])(
+    'does not expire a charge Paystack reports %s (transfer, USSD) until 2 hours after checkout',
+    async (status) => {
+      const { cookie, code } = await customerWithOrder();
+      const reference = await startCheckout(cookie, code);
+      paystack.answer(reference, status);
+      await ageOrder(code, 31);
+      expect(await expireUnpaidOrders(conn.db, paystack)).toBe(0);
+      expect(await orderStatus(code)).toBe('awaiting_payment');
+      expect(await paymentsOf(code)).toMatchObject([{ status: 'pending' }]);
+
+      await ageOrder(code, 90); // checkout 121 minutes ago
+      expect(await expireUnpaidOrders(conn.db, paystack)).toBe(1);
+      expect(await orderStatus(code)).toBe('expired');
+    },
+  );
+
+  it('pays an in-flight charge that succeeds before the cap instead of expiring it', async () => {
+    const { cookie, code } = await customerWithOrder();
+    const reference = await startCheckout(cookie, code);
+    paystack.answer(reference, 'ongoing');
+    await ageOrder(code, 31);
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(0);
+    paystack.pay(reference);
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(0);
+    expect(await orderStatus(code)).toBe('received');
   });
 
   it('does not expire an order while Paystack cannot be asked', async () => {

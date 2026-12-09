@@ -34,7 +34,12 @@ const payRoute = createRoute({
   summary: 'Start paying for an order on Paystack; a second tap returns the same checkout',
   description:
     'Charges the order total the server computed. Send the customer to authorizationUrl. The ' +
-    'order moves to received only when Paystack confirms the payment to the server.',
+    'order moves to received only when Paystack confirms the payment to the server. ' +
+    'Return page: after paying, Paystack sends the customer to /orders/{code} on the site they ' +
+    'paid from, adding ?trxref=<reference>&reference=<reference>. That page calls ' +
+    'GET /api/orders/{code}/payment (every 2–3 s, for up to about a minute) until orderStatus ' +
+    'leaves awaiting_payment, showing "Confirming your payment…" meanwhile. The query parameters ' +
+    'are for display only; the server never trusts them.',
   security: sessionAuth,
   middleware: [noStore(), csrf(), requireCustomer()] as const,
   request: { params: PayOrderParam },
@@ -78,10 +83,12 @@ const webhookRoute = createRoute({
     'Accepted only with a valid x-paystack-signature over the raw body. charge.success is ' +
     'stored once and checked with Paystack’s Verify before any order is paid.',
   responses: {
-    200: json(WebhookAckSchema, 'Received (also for events we ignore).'),
+    200: json(
+      WebhookAckSchema,
+      'Received, also for events we ignore and signed bodies we cannot read (those are logged).',
+    ),
     401: errorResponse('UNAUTHENTICATED: missing or wrong signature.'),
     413: errorResponse('PAYLOAD_TOO_LARGE'),
-    422: errorResponse('VALIDATION_ERROR: signed, but not a Paystack event we can read.'),
   },
 });
 
@@ -136,18 +143,24 @@ export const paymentRoutes = (deps: { paystack: (env: Env) => PaystackGateway })
       logger.warn({ event: 'webhook_signature_refused' });
       throw new AppError('UNAUTHENTICATED');
     }
+    // Signed, so it is from Paystack: anything we can't read is logged and acknowledged, since a
+    // non-200 makes Paystack resend it for days.
+    const ignored = () => {
+      logger.warn({ event: 'webhook_unreadable' });
+      return c.json({ received: true as const }, 200);
+    };
     let parsed: unknown;
     try {
       parsed = JSON.parse(new TextDecoder().decode(raw));
     } catch {
-      throw new AppError('VALIDATION_ERROR');
+      return ignored();
     }
     const body = PaystackWebhookBody.safeParse(parsed);
-    if (!body.success) throw new AppError('VALIDATION_ERROR');
+    if (!body.success) return ignored();
     // Only charge.success pays an order; any other event is acknowledged so Paystack stops sending it.
     if (body.data.event === 'charge.success') {
       const data = ChargeSuccessData.safeParse(body.data.data);
-      if (!data.success) throw new AppError('VALIDATION_ERROR');
+      if (!data.success) return ignored();
       await receivePaystackEvent(await c.var.getDb(), deps.paystack(c.env), {
         type: body.data.event,
         reference: data.data.reference,

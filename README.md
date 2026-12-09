@@ -132,6 +132,15 @@ Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUT
 - Database: drizzle migrations only go forward. To undo one on staging, restore the `staging` branch to a point in time before it, or reset it from its parent, in the Neon console; then fix the migration in a new PR.
 - Hyperdrive: `npx wrangler hyperdrive delete <id>` and create it again.
 
+## Online payments (Paystack)
+
+1. The site calls `POST /api/orders/{code}/pay` and sends the customer to the `authorizationUrl` it gets back.
+2. After paying, Paystack sends the customer to **`/orders/{code}`** on the site they paid from, adding `?trxref=<reference>&reference=<reference>`. The customer app owns that page.
+3. That page calls `GET /api/orders/{code}/payment` every 2–3 seconds, for up to about a minute, until `orderStatus` leaves `awaiting_payment`, and shows "Confirming your payment…" meanwhile. The query parameters are for display only: the order is paid only when Paystack confirms it to the server (webhook, then Verify).
+4. Unpaid orders expire 30 minutes after checkout started (or after they were placed, if checkout never started). A charge Paystack still reports in flight (bank transfer, USSD) is given up to 2 hours.
+
+The customer pays Paystack's fee: turn on "customer pays fees" in the Paystack dashboard, test and live.
+
 ## Scripts
 
 | Command | What it does |

@@ -31,6 +31,30 @@ export const findPendingPaystackPayment = async (
       .limit(1)
   ).map((row) => ({ ...row.payment, stale: row.stale }))[0];
 
+/** The live attempt for the sweeper, with its age measured by the database's clock. */
+export const findLiveAttemptForSweep = async (
+  db: Executor,
+  orderId: string,
+  minutes: { recent: number; cap: number },
+): Promise<(PaymentRow & { recent: boolean; pastCap: boolean }) | undefined> =>
+  (
+    await db
+      .select({
+        payment: payments,
+        recent: sql<boolean>`${payments.createdAt} > now() - make_interval(mins => ${minutes.recent})`,
+        pastCap: sql<boolean>`${payments.createdAt} < now() - make_interval(mins => ${minutes.cap})`,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.orderId, orderId),
+          eq(payments.provider, 'paystack'),
+          eq(payments.status, 'pending'),
+        ),
+      )
+      .limit(1)
+  ).map((row) => ({ ...row.payment, recent: row.recent, pastCap: row.pastCap }))[0];
+
 export const findLatestPayment = async (
   db: Executor,
   orderId: string,
