@@ -1,4 +1,5 @@
 import * as audit from '../audit';
+import { queuePaymentAlert } from '../notifications';
 import {
   findCounterOrderForPayment,
   findCustomerOrderForPayment,
@@ -93,7 +94,17 @@ const settleVerified = async (
   const problem = problemWith(payment, verified);
   if (problem) {
     // Money that arrived but does not match is someone's to look at; an unpaid checkout is not.
-    if (problem !== 'NOT_SUCCESSFUL') flag(payment, problem);
+    if (problem === 'AMOUNT_MISMATCH' || problem === 'CURRENCY_MISMATCH') {
+      flag(payment, problem);
+      const order = await findOrderForPayment(db, payment.orderId);
+      await queuePaymentAlert(db, {
+        key: `payment:${payment.id}`,
+        reason: problem,
+        orderCode: order?.code ?? '',
+        amountKobo: verified?.amountKobo ?? payment.amountKobo,
+        reference: payment.reference,
+      });
+    }
     return problem;
   }
   try {
@@ -104,7 +115,16 @@ const settleVerified = async (
         await transition(tx, order.id, 'received', { kind: 'system' });
         return 'paid';
       }
-      return order?.status === 'expired' ? 'PAID_AFTER_EXPIRY' : 'PAID_AFTER_CLOSE';
+      const late = order?.status === 'expired' ? 'PAID_AFTER_EXPIRY' : 'PAID_AFTER_CLOSE';
+      // In the same transaction as the payment record, so the alert can't be lost.
+      await queuePaymentAlert(tx, {
+        key: `payment:${payment.id}`,
+        reason: late,
+        orderCode: order?.code ?? '',
+        amountKobo: verified!.amountKobo,
+        reference: payment.reference,
+      });
+      return late;
     });
     if (outcome === 'PAID_AFTER_EXPIRY' || outcome === 'PAID_AFTER_CLOSE') flag(payment, outcome);
     if (outcome === 'paid') {
