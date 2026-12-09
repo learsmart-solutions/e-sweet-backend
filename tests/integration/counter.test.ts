@@ -25,7 +25,8 @@ import {
 
 /**
  * Walk-in orders: counter staff enter them (pickup, priced on the server), confirm the payment once
- * the money shows on the POS, or cancel them; unpaid ones expire after 30 minutes like web orders.
+ * the money shows on the POS or the cash is in the drawer, or cancel them; unpaid ones expire after
+ * 2 hours (web orders after 30 minutes).
  */
 
 let conn: Connection;
@@ -42,6 +43,8 @@ const pickupBody = {
 };
 // 2 × 250000 + 50000 = 550000; 2 packs × 40000 = 80000; no delivery.
 const PICKUP_TOTAL = 550000 + 80000;
+/** How far over the total a confirmation may go before it is taken for a typo: ₦10,000. */
+const MAX_OVER = 1_000_000;
 
 type Order = {
   code: string;
@@ -90,6 +93,11 @@ afterAll(async () => {
 });
 
 // --- helpers ---------------------------------------------------------------------------------
+
+/** Today in Lagos, the day a payment confirmed now (by the database clock) is counted under. */
+const LAGOS_TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(
+  new Date(),
+);
 
 const enter = (who: Who | null, body: object = pickupBody, key: string = randomUUID()) =>
   staff.call('POST', '/counter/orders', {
@@ -254,10 +262,61 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
 
   it('accepts more than the total (several transfers) and records what arrived', async () => {
     const { code } = await entered();
-    const res = await confirm('counter', code, { amountReceivedKobo: PICKUP_TOTAL + 5000 });
+    const res = await confirm('counter', code, { amountReceivedKobo: PICKUP_TOTAL + MAX_OVER });
     expect(res.status).toBe(200);
     expect(await one('select amount_kobo from payments where provider = $1', ['manual'])).toEqual({
-      amount_kobo: String(PICKUP_TOTAL + 5000),
+      amount_kobo: String(PICKUP_TOTAL + MAX_OVER),
+    });
+  });
+
+  it('refuses more than ₦10,000 over the total, a likely slipped zero, and changes nothing', async () => {
+    for (const channel of ['bank_transfer', 'card', 'cash']) {
+      const { code } = await entered();
+      const res = await confirm('counter', code, {
+        channel,
+        amountReceivedKobo: PICKUP_TOTAL + MAX_OVER + 1,
+      });
+      expect(res.status).toBe(422);
+      expect(await errorOf(res)).toMatchObject({
+        code: 'AMOUNT_ABOVE_TOTAL',
+        field: 'amountReceivedKobo',
+      });
+      expect(await statusOf(code)).toBe('awaiting_payment');
+      expect(await paymentsOf(code)).toBe(0);
+    }
+  });
+
+  it('takes cash: records the order total, with the tendered amount and change in the audit row', async () => {
+    const { code } = await entered();
+    // ₦10,000 handed over for a ₦6,300 order: ₦3,700 goes back as change.
+    const res = await confirm('counter', code, { channel: 'cash', amountReceivedKobo: 1_000_000 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ code, status: 'received' });
+    expect(
+      await one(
+        `select p.channel, p.amount_kobo from payments p join orders o on o.id = p.order_id
+         where o.code = $1`,
+        [code],
+      ),
+    ).toEqual({ channel: 'cash', amount_kobo: String(PICKUP_TOTAL) });
+    const audit = await one<{ after: Record<string, unknown> }>(
+      `select after from audit_log
+       where action = 'payment.manual_confirmed' and after->>'orderCode' = $1`,
+      [code],
+    );
+    expect(audit.after).toMatchObject({
+      channel: 'cash',
+      amountKobo: PICKUP_TOTAL,
+      tenderedKobo: 1_000_000,
+      changeKobo: 1_000_000 - PICKUP_TOTAL,
+    });
+
+    const totals = await staff.call('GET', `/counter/totals?date=${LAGOS_TODAY}`, {
+      cookie: cookie.counter,
+    });
+    expect((await totals.json()) as unknown).toMatchObject({
+      totalKobo: PICKUP_TOTAL,
+      byChannel: [{ channel: 'cash', count: 1, totalKobo: PICKUP_TOTAL }],
     });
   });
 
@@ -273,9 +332,9 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
     expect(await paymentsOf(code)).toBe(0);
   });
 
-  it('refuses a channel other than transfer or card, and a non-integer amount', async () => {
+  it('refuses a channel other than transfer, card or cash, and a non-integer amount', async () => {
     const { code } = await entered();
-    expect((await confirm('counter', code, { channel: 'cash' })).status).toBe(422);
+    expect((await confirm('counter', code, { channel: 'ussd' })).status).toBe(422);
     expect((await confirm('counter', code, { amountReceivedKobo: 6300.5 })).status).toBe(422);
     expect(await paymentsOf(code)).toBe(0);
   });
@@ -351,17 +410,22 @@ describe('cancel, list and expiry', () => {
     expect(orders.map((o) => o.code)).toEqual([a.code, c.code]);
   });
 
-  it('expires a counter order left unpaid for 30 minutes, without asking Paystack', async () => {
+  it('keeps a counter order waiting for 2 hours, then expires it without asking Paystack', async () => {
     const { code } = await entered();
-    const fresh = await entered();
-    await conn.client.query(
-      `update orders set created_at = created_at - interval '31 minutes' where code = $1`,
-      [code],
-    );
+    const late = await entered();
+    const age = (orderCode: string, interval: string) =>
+      conn.client.query(`update orders set created_at = now() - $2::interval where code = $1`, [
+        orderCode,
+        interval,
+      ]);
+    // A walk-in transfer can land after the 30 minutes a web order gets.
+    await age(late.code, '31 minutes');
+    await age(code, '121 minutes');
     const paystack = new FakePaystack();
     expect(await expireUnpaidOrders(conn.db, paystack)).toBe(1);
     expect(await statusOf(code)).toBe('expired');
-    expect(await statusOf(fresh.code)).toBe('awaiting_payment');
+    expect(await statusOf(late.code)).toBe('awaiting_payment');
+    expect((await confirm('counter', late.code)).status).toBe(200);
     expect(paystack.verified).toHaveLength(0);
     expect((await confirm('counter', code)).status).toBe(409);
   });
@@ -394,7 +458,7 @@ describe('GET /api/counter/totals', () => {
       count: number;
       totalKobo: number;
       byChannel: { channel: string; count: number; totalKobo: number }[];
-      byStaff: { staffId: string; count: number; totalKobo: number }[];
+      byStaff: { staffId: string; staffName: string; count: number; totalKobo: number }[];
     };
     expect(day).toMatchObject({ count: 2, totalKobo: 2 * PICKUP_TOTAL });
     expect(day.byChannel).toEqual(
@@ -405,14 +469,34 @@ describe('GET /api/counter/totals', () => {
     );
     expect(day.byStaff).toEqual(
       expect.arrayContaining([
-        { staffId: staffId.counter, count: 1, totalKobo: PICKUP_TOTAL },
-        { staffId: staffId.counter2, count: 1, totalKobo: PICKUP_TOTAL },
+        { staffId: staffId.counter, staffName: 'Test counter', count: 1, totalKobo: PICKUP_TOTAL },
+        { staffId: staffId.counter2, staffName: 'Test counter', count: 1, totalKobo: PICKUP_TOTAL },
       ]),
     );
     const next = await staff.call('GET', '/counter/totals?date=2026-12-08', {
       cookie: cookie.counter,
     });
     expect(await next.json()).toMatchObject({ count: 1, totalKobo: PICKUP_TOTAL });
+  });
+
+  it('leaves out Paystack payments made the same day: only counter money is counted', async () => {
+    const counter = await entered();
+    await confirm('counter', counter.code);
+    const web = await entered();
+    await conn.client.query(
+      `insert into payments (order_id, provider, reference, status, amount_kobo, channel, paid_at)
+       select id, 'paystack', 'ES-TEST-REF-1', 'succeeded', 999900, 'card', now()
+       from orders where code = $1`,
+      [web.code],
+    );
+    const res = await staff.call('GET', `/counter/totals?date=${LAGOS_TODAY}`, {
+      cookie: cookie.admin,
+    });
+    expect(await res.json()).toMatchObject({
+      count: 1,
+      totalKobo: PICKUP_TOTAL,
+      byChannel: [{ channel: 'bank_transfer', count: 1, totalKobo: PICKUP_TOTAL }],
+    });
   });
 
   it('refuses a malformed or impossible date', async () => {

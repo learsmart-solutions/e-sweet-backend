@@ -202,10 +202,13 @@ export const deleteKeysOlderThan = async (db: Executor, hours: number): Promise<
       .returning({ id: idempotencyKeys.id })
   ).length;
 
-/** Web and counter orders still awaiting payment that were placed more than `minutes` ago, oldest first. */
+/**
+ * Orders still awaiting payment placed more than `web` minutes ago (web orders) or `counter` minutes
+ * ago (counter orders), oldest first.
+ */
 export const listUnpaidOrderIds = async (
   db: Executor,
-  minutes: number,
+  minutes: { web: number; counter: number },
   limit: number,
 ): Promise<string[]> =>
   (
@@ -215,7 +218,7 @@ export const listUnpaidOrderIds = async (
       .where(
         and(
           eq(orders.status, 'awaiting_payment'),
-          sql`${orders.createdAt} < now() - make_interval(mins => ${minutes})`,
+          sql`${orders.createdAt} < now() - make_interval(mins => case when ${orders.source} = 'walk_in_counter' then ${minutes.counter}::int else ${minutes.web}::int end)`,
         ),
       )
       .orderBy(asc(orders.createdAt))

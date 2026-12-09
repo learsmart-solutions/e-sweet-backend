@@ -1,4 +1,5 @@
 import * as audit from '../audit';
+import { staffNames } from '../identity';
 import { queuePaymentAlert } from '../notifications';
 import {
   findCounterOrderForPayment,
@@ -13,6 +14,7 @@ import type { OrderStatus } from '../orders';
 import type { Db } from '../../shared/db';
 import { AppError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
+import { kobo, subtract } from '../../shared/money';
 import { lagosDayRangeUtc } from '../../shared/time';
 import { withTx } from '../../shared/tx';
 import type { PaystackGateway, VerifiedTransaction } from './gateway';
@@ -35,10 +37,12 @@ import {
   type PaymentRow,
   type WebhookEventRow,
 } from './repo';
-import type { PaymentStatus } from './tables';
+import type { ManualChannel, PaymentStatus } from './tables';
 
 /** A web order not paid this many minutes after it was placed is expired by the sweeper. */
 export const UNPAID_ORDER_MINUTES = 30;
+/** Most a counter confirmation may be over the order total before it is taken for a typo: ₦10,000. */
+export const MAX_OVER_TOTAL_KOBO = 1_000_000;
 /**
  * A live attempt still without a checkout this long after it was saved was left by a crash (the
  * Paystack call itself times out after 10 s); younger, another tap is still setting it up.
@@ -334,8 +338,9 @@ export const retryWebhookEvents = async (db: Db, gateway: PaystackGateway): Prom
 };
 
 /**
- * Expires web and counter orders still awaiting payment. An order that never reached checkout expires
- * UNPAID_ORDER_MINUTES after it was placed; one with a live checkout, UNPAID_ORDER_MINUTES after the
+ * Expires web and counter orders still awaiting payment. A counter order expires
+ * IN_FLIGHT_CAP_MINUTES after it was placed (a walk-in transfer can land late); a web order that never
+ * reached checkout, UNPAID_ORDER_MINUTES after it was placed; one with a live checkout, UNPAID_ORDER_MINUTES after the
  * checkout started. Paystack is asked first, so a late payment pays the order instead; a charge it
  * still reports in flight (transfer, USSD) is left until IN_FLIGHT_CAP_MINUTES after the checkout
  * started; while Paystack can't be asked, the order is left for the next run. Returns how many it
@@ -343,7 +348,8 @@ export const retryWebhookEvents = async (db: Db, gateway: PaystackGateway): Prom
  */
 export const expireUnpaidOrders = async (db: Db, gateway: PaystackGateway): Promise<number> => {
   let expired = 0;
-  for (const orderId of await listUnpaidOrders(db, UNPAID_ORDER_MINUTES, SWEEP_BATCH)) {
+  const minutes = { web: UNPAID_ORDER_MINUTES, counter: IN_FLIGHT_CAP_MINUTES };
+  for (const orderId of await listUnpaidOrders(db, minutes, SWEEP_BATCH)) {
     const live = await findLiveAttemptForSweep(db, orderId, {
       recent: UNPAID_ORDER_MINUTES,
       cap: IN_FLIGHT_CAP_MINUTES,
@@ -382,15 +388,17 @@ const expire = async (db: Db, orderId: string, paymentId: string | undefined) =>
 };
 
 export type ManualPaymentInput = {
-  channel: 'bank_transfer' | 'card';
+  channel: ManualChannel;
   amountReceivedKobo: number;
   payerName?: string;
 };
 
 /**
- * Staff saw a counter order's money arrive on the POS: records the payment (provider manual), moves
- * the order to received and writes the audit row, in one transaction. Less than the total is
- * refused; a second tap, or an order no longer awaiting payment, gets ORDER_NOT_PAYABLE.
+ * Staff saw a counter order's money arrive (POS, bank app, or cash in hand): records the payment
+ * (provider manual), moves the order to received and writes the audit row, in one transaction. Less
+ * than the total, or more than MAX_OVER_TOTAL_KOBO over it (a slipped zero can't be undone), is
+ * refused; a second tap, or an order no longer awaiting payment, gets ORDER_NOT_PAYABLE. For cash the
+ * order total is recorded, since the change goes back; the tendered amount and change are audited.
  */
 export const confirmManualPayment = async (
   db: Db,
@@ -404,11 +412,18 @@ export const confirmManualPayment = async (
   if (input.amountReceivedKobo < order.totalKobo) {
     throw new AppError('AMOUNT_BELOW_TOTAL', { field: 'amountReceivedKobo' });
   }
+  const received = kobo(input.amountReceivedKobo);
+  const over = subtract(received, kobo(order.totalKobo));
+  if (over > MAX_OVER_TOTAL_KOBO) {
+    throw new AppError('AMOUNT_ABOVE_TOTAL', { field: 'amountReceivedKobo' });
+  }
+  const cash = input.channel === 'cash';
+  const amountKobo = cash ? order.totalKobo : received;
   try {
     await withTx(db, async (tx) => {
       const paymentId = await insertManualPayment(tx, {
         orderId: order.id,
-        amountKobo: input.amountReceivedKobo,
+        amountKobo,
         channel: input.channel,
         confirmedByStaffId: staff.id,
         payerName: input.payerName ?? null,
@@ -425,8 +440,12 @@ export const confirmManualPayment = async (
         after: {
           orderCode: order.code,
           channel: input.channel,
-          amountKobo: input.amountReceivedKobo,
+          amountKobo,
           orderTotalKobo: order.totalKobo,
+          ...(cash && {
+            tenderedKobo: received,
+            changeKobo: over,
+          }),
         },
       });
     });
@@ -459,11 +478,17 @@ export const counterTotals = async (db: Db, date: string) => {
     }
     return [...totals].map(([name, entry]) => ({ [key]: name, ...entry }));
   };
+  const byStaff = group('staffId') as { staffId: string; count: number; totalKobo: number }[];
+  const names = await staffNames(
+    db,
+    byStaff.map((entry) => entry.staffId),
+  );
   return {
     date,
     count: rows.reduce((n, row) => n + row.count, 0),
     totalKobo: rows.reduce((n, row) => n + row.totalKobo, 0),
     byChannel: group('channel') as { channel: string; count: number; totalKobo: number }[],
-    byStaff: group('staffId') as { staffId: string; count: number; totalKobo: number }[],
+    // An id with no staff row gets an empty name rather than failing the day's totals.
+    byStaff: byStaff.map((entry) => ({ ...entry, staffName: names.get(entry.staffId) ?? '' })),
   };
 };
