@@ -202,8 +202,8 @@ export const deleteKeysOlderThan = async (db: Executor, hours: number): Promise<
       .returning({ id: idempotencyKeys.id })
   ).length;
 
-/** Web orders still awaiting payment that were placed more than `minutes` ago, oldest first. */
-export const listUnpaidWebOrderIds = async (
+/** Web and counter orders still awaiting payment that were placed more than `minutes` ago, oldest first. */
+export const listUnpaidOrderIds = async (
   db: Executor,
   minutes: number,
   limit: number,
@@ -215,10 +215,61 @@ export const listUnpaidWebOrderIds = async (
       .where(
         and(
           eq(orders.status, 'awaiting_payment'),
-          eq(orders.source, 'web'),
           sql`${orders.createdAt} < now() - make_interval(mins => ${minutes})`,
         ),
       )
       .orderBy(asc(orders.createdAt))
       .limit(limit)
   ).map((row) => row.id);
+
+/** The key a staff member used before, or undefined. */
+export const findStaffKey = async (
+  db: Executor,
+  staffId: string,
+  key: string,
+): Promise<{ requestHash: string; orderId: string } | undefined> =>
+  (
+    await db
+      .select({ requestHash: idempotencyKeys.requestHash, orderId: idempotencyKeys.orderId })
+      .from(idempotencyKeys)
+      .where(and(eq(idempotencyKeys.staffId, staffId), eq(idempotencyKeys.key, key)))
+      .limit(1)
+  )[0];
+
+/** Records a staff member's key for a counter order. False when the key is already taken. */
+export const claimStaffKey = async (
+  tx: Tx,
+  row: { staffId: string; key: string; requestHash: string; orderId: string },
+): Promise<boolean> =>
+  (
+    await tx
+      .insert(idempotencyKeys)
+      .values({ ...row, endpoint: 'create_counter_order' })
+      .onConflictDoNothing({
+        target: [idempotencyKeys.staffId, idempotencyKeys.key],
+        where: sql`${idempotencyKeys.staffId} is not null`,
+      })
+      .returning({ id: idempotencyKeys.id })
+  ).length === 1;
+
+/** A counter order by code; undefined for a web order or an unknown code. */
+export const findCounterOrderByCode = async (
+  db: Executor,
+  code: string,
+): Promise<OrderRow | undefined> =>
+  (
+    await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.code, code), eq(orders.source, 'walk_in_counter')))
+      .limit(1)
+  )[0];
+
+/** Counter orders still waiting for their payment, oldest first. */
+export const listUnpaidCounterOrderRows = (db: Executor, limit: number): Promise<OrderRow[]> =>
+  db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.status, 'awaiting_payment'), eq(orders.source, 'walk_in_counter')))
+    .orderBy(asc(orders.createdAt))
+    .limit(limit);

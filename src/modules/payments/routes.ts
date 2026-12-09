@@ -1,8 +1,9 @@
 import { createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { csrf } from '../../http/csrf';
-import { createRouter, errorResponse, type AppEnv } from '../../http/openapi';
-import { noStore, requireCustomer } from '../identity';
+import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../http/openapi';
+import { OrderSchema } from '../orders';
+import { noStore, requireCustomer, requireRole, requireStaff } from '../identity';
 import { paystackSecretKeyOf } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
@@ -10,12 +11,21 @@ import type { PaystackGateway } from './gateway';
 import {
   ChargeSuccessData,
   CheckoutSchema,
+  ConfirmManualPaymentBody,
+  CounterTotalsQuery,
+  CounterTotalsSchema,
   PayOrderParam,
   PaymentStateSchema,
   PaystackWebhookBody,
   WebhookAckSchema,
 } from './schemas';
-import { getPaymentState, receivePaystackEvent, startCheckout } from './service';
+import {
+  confirmManualPayment,
+  counterTotals,
+  getPaymentState,
+  receivePaystackEvent,
+  startCheckout,
+} from './service';
 import { verifyPaystackSignature } from './signature';
 
 const sessionAuth = [{ customerSession: [] }];
@@ -82,6 +92,48 @@ const webhookRoute = createRoute({
     401: errorResponse('UNAUTHENTICATED: missing or wrong signature.'),
     413: errorResponse('PAYLOAD_TOO_LARGE'),
     422: errorResponse('VALIDATION_ERROR: signed, but not a Paystack event we can read.'),
+  },
+});
+
+const staffAuth = [{ staffSession: [] }];
+const counterErrors = {
+  401: errorResponse('UNAUTHENTICATED: no staff session.'),
+  403: errorResponse('FORBIDDEN: not counter or admin staff, or not sent from our own origin.'),
+};
+
+const confirmManualRoute = createRoute({
+  method: 'post',
+  path: '/counter/orders/{code}/confirm-payment',
+  tags: ['Counter'],
+  summary: 'Confirm a walk-in order is paid, once the money shows on the POS or bank app',
+  description:
+    'Never from the customer’s phone screen. Records the payment and sends the order to the ' +
+    'kitchen with its call-out number.',
+  security: staffAuth,
+  middleware: [noStore(), csrf(), requireStaff(), requireRole('counter', 'admin')] as const,
+  request: { params: PayOrderParam, body: jsonBody(ConfirmManualPaymentBody) },
+  responses: {
+    200: json(OrderSchema, 'Paid; the order is with the kitchen.'),
+    ...counterErrors,
+    404: errorResponse('NOT_FOUND, also for a web order.'),
+    409: errorResponse('ORDER_NOT_PAYABLE: already paid, cancelled or expired.'),
+    422: errorResponse('AMOUNT_BELOW_TOTAL (field amountReceivedKobo), or VALIDATION_ERROR.'),
+  },
+});
+
+const counterTotalsRoute = createRoute({
+  method: 'get',
+  path: '/counter/totals',
+  tags: ['Counter'],
+  summary: 'Counter money confirmed on a Lagos day, by channel and staff member',
+  description: 'For the end-of-day check against the POS and bank statement.',
+  security: staffAuth,
+  middleware: [noStore(), requireStaff(), requireRole('counter', 'admin')] as const,
+  request: { query: CounterTotalsQuery },
+  responses: {
+    200: json(CounterTotalsSchema, 'The day’s totals.'),
+    ...counterErrors,
+    422: errorResponse('VALIDATION_ERROR (field date).'),
   },
 });
 
@@ -157,6 +209,23 @@ export const paymentRoutes = (deps: { paystack: (env: Env) => PaystackGateway })
     }
     return c.json({ received: true as const }, 200);
   });
+
+  routes.openapi(confirmManualRoute, async (c) => {
+    const staff = c.get('staff')!;
+    return c.json(
+      await confirmManualPayment(
+        await c.var.getDb(),
+        { id: staff.id, role: staff.role },
+        c.req.valid('param').code,
+        c.req.valid('json'),
+      ),
+      200,
+    );
+  });
+
+  routes.openapi(counterTotalsRoute, async (c) =>
+    c.json(await counterTotals(await c.var.getDb(), c.req.valid('query').date), 200),
+  );
 
   return routes;
 };

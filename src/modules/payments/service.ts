@@ -1,18 +1,25 @@
+import * as audit from '../audit';
 import {
+  findCounterOrderForPayment,
   findCustomerOrderForPayment,
   findOrderForPayment,
-  listUnpaidWebOrders,
+  getCounterOrder,
+  listUnpaidOrders,
   transition,
+  type CounterStaff,
 } from '../orders';
 import type { OrderStatus } from '../orders';
 import type { Db } from '../../shared/db';
 import { AppError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
+import { lagosDayRangeUtc } from '../../shared/time';
 import { withTx } from '../../shared/tx';
 import type { PaystackGateway, VerifiedTransaction } from './gateway';
 import {
   closePendingPayment,
   countEventAttempt,
+  counterTotalsBetween,
+  insertManualPayment,
   findLatestPayment,
   findPaystackPayment,
   findPendingPaystackPayment,
@@ -308,7 +315,7 @@ export const retryWebhookEvents = async (db: Db, gateway: PaystackGateway): Prom
  */
 export const expireUnpaidOrders = async (db: Db, gateway: PaystackGateway): Promise<number> => {
   let expired = 0;
-  for (const orderId of await listUnpaidWebOrders(db, UNPAID_ORDER_MINUTES, SWEEP_BATCH)) {
+  for (const orderId of await listUnpaidOrders(db, UNPAID_ORDER_MINUTES, SWEEP_BATCH)) {
     const live = await findPendingPaystackPayment(db, orderId, STALE_ATTEMPT_SECONDS);
     if (live) {
       let verified: VerifiedTransaction | null;
@@ -338,4 +345,91 @@ const expire = async (db: Db, orderId: string, paymentId: string | undefined) =>
     if (isRace(error)) return false;
     throw error;
   }
+};
+
+export type ManualPaymentInput = {
+  channel: 'bank_transfer' | 'card';
+  amountReceivedKobo: number;
+  payerName?: string;
+};
+
+/**
+ * Staff saw a counter order's money arrive on the POS: records the payment (provider manual), moves
+ * the order to received and writes the audit row, in one transaction. Less than the total is
+ * refused; a second tap, or an order no longer awaiting payment, gets ORDER_NOT_PAYABLE.
+ */
+export const confirmManualPayment = async (
+  db: Db,
+  staff: CounterStaff,
+  code: string,
+  input: ManualPaymentInput,
+) => {
+  const order = await findCounterOrderForPayment(db, code);
+  if (!order) throw new AppError('NOT_FOUND');
+  if (order.status !== 'awaiting_payment') throw new AppError('ORDER_NOT_PAYABLE');
+  if (input.amountReceivedKobo < order.totalKobo) {
+    throw new AppError('AMOUNT_BELOW_TOTAL', { field: 'amountReceivedKobo' });
+  }
+  try {
+    await withTx(db, async (tx) => {
+      const paymentId = await insertManualPayment(tx, {
+        orderId: order.id,
+        amountKobo: input.amountReceivedKobo,
+        channel: input.channel,
+        confirmedByStaffId: staff.id,
+        payerName: input.payerName ?? null,
+      });
+      await transition(tx, order.id, 'received', {
+        kind: 'staff',
+        staffId: staff.id,
+        role: staff.role,
+      });
+      await audit.record(tx, {
+        actor: { type: 'staff', id: staff.id, role: staff.role },
+        action: 'payment.manual_confirmed',
+        entity: { type: 'payment', id: paymentId },
+        after: {
+          orderCode: order.code,
+          channel: input.channel,
+          amountKobo: input.amountReceivedKobo,
+          orderTotalKobo: order.totalKobo,
+        },
+      });
+    });
+  } catch (error) {
+    // Another tap (or the expiry job) moved the order first; this one wrote nothing.
+    if (isRace(error)) throw new AppError('ORDER_NOT_PAYABLE');
+    throw error;
+  }
+  logger.info({ event: 'payment_succeeded', entityType: 'order', entityId: order.id });
+  return getCounterOrder(db, code);
+};
+
+/** Counter money confirmed on one Lagos day, by channel and by staff member, for the end-of-day check. */
+export const counterTotals = async (db: Db, date: string) => {
+  let range: { start: Date; end: Date };
+  try {
+    range = lagosDayRangeUtc(date);
+  } catch {
+    throw new AppError('VALIDATION_ERROR', { field: 'date', message: 'That day does not exist.' });
+  }
+  const { start, end } = range;
+  const rows = await counterTotalsBetween(db, start, end);
+  const group = (key: 'channel' | 'staffId') => {
+    const totals = new Map<string, { count: number; totalKobo: number }>();
+    for (const row of rows) {
+      const entry = totals.get(row[key]) ?? { count: 0, totalKobo: 0 };
+      entry.count += row.count;
+      entry.totalKobo += row.totalKobo;
+      totals.set(row[key], entry);
+    }
+    return [...totals].map(([name, entry]) => ({ [key]: name, ...entry }));
+  };
+  return {
+    date,
+    count: rows.reduce((n, row) => n + row.count, 0),
+    totalKobo: rows.reduce((n, row) => n + row.totalKobo, 0),
+    byChannel: group('channel') as { channel: string; count: number; totalKobo: number }[],
+    byStaff: group('staffId') as { staffId: string; count: number; totalKobo: number }[],
+  };
 };

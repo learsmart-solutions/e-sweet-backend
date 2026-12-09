@@ -41,6 +41,7 @@ export const ERROR_STATUS = {
   // Payments
   ORDER_NOT_PAYABLE: 409,
   PAYMENT_IN_PROGRESS: 409,
+  AMOUNT_BELOW_TOTAL: 422,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -80,6 +81,7 @@ const DEFAULT_MESSAGE: Record<ErrorCode, string> = {
   ITEM_UNAVAILABLE: 'An item in your bag is not available right now.',
   ORDER_NOT_PAYABLE: 'This order is no longer waiting for payment.',
   PAYMENT_IN_PROGRESS: 'Your payment is being set up. Try again in a moment.',
+  AMOUNT_BELOW_TOTAL: 'The amount received is less than the order total.',
 };
 
 /** The fixed, safe message for a code (what AppError uses when none is given). */

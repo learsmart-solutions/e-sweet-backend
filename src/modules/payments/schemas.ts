@@ -42,3 +42,37 @@ export const ChargeSuccessData = z.object({
   amount: z.number().int().nullable().optional(),
   currency: z.string().max(10).nullable().optional(),
 });
+
+export const ConfirmManualPaymentBody = z
+  .object({
+    channel: z.enum(['bank_transfer', 'card']).openapi({
+      description: 'How the money came: a transfer to the business account, or a card on the POS.',
+    }),
+    amountReceivedKobo: z.number().int().positive().max(10_000_000_000).openapi({
+      description: 'What the POS or bank app shows arrived, in kobo; at least the order total.',
+      example: 730000,
+    }),
+    payerName: z.string().trim().min(1).max(100).optional(),
+  })
+  .openapi('ConfirmManualPaymentRequest');
+
+export const CounterTotalsQuery = z.object({
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .openapi({
+      param: { name: 'date', in: 'query' },
+      description: 'A Lagos calendar day.',
+      example: '2026-12-11',
+    }),
+});
+
+const Total = { count: z.number().int(), totalKobo: z.number().int() };
+export const CounterTotalsSchema = z
+  .object({
+    date: z.string(),
+    ...Total,
+    byChannel: z.array(z.object({ channel: z.string(), ...Total })),
+    byStaff: z.array(z.object({ staffId: z.string(), ...Total })),
+  })
+  .openapi('CounterTotals');

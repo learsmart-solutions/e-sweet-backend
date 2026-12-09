@@ -43,6 +43,9 @@ export const payments = pgTable(
     /** Paystack's authorization_url, saved after Initialize answers. */
     checkoutUrl: text('checkout_url'),
     gatewayResponse: text('gateway_response'),
+    /** Counter payments: the staff member who saw the money arrive, and the payer's name if given. */
+    confirmedByStaffId: uuid('confirmed_by_staff_id'),
+    payerName: text('payer_name'),
     createdAt: at('created_at').notNull().defaultNow(),
     paidAt: at('paid_at'),
     updatedAt: at('updated_at').notNull().defaultNow(),
@@ -66,6 +69,17 @@ export const payments = pgTable(
       sql`${t.status} <> 'succeeded' or ${t.channel} is not null`,
     ),
     // One live attempt per order: a double tap finds it instead of starting a second.
+    check(
+      'payments_manual_chk',
+      sql`${t.provider} <> 'manual' or (${t.status} = 'succeeded' and ${t.confirmedByStaffId} is not null and ${t.channel} in ('bank_transfer','card'))`,
+    ),
+    check(
+      'payments_payer_name_len_chk',
+      sql`${t.payerName} is null or char_length(${t.payerName}) between 1 and 100`,
+    ),
+    index('payments_manual_paid_idx')
+      .on(t.paidAt)
+      .where(sql`${t.provider} = 'manual'`),
     uniqueIndex('payments_one_pending_per_order_key')
       .on(t.orderId)
       .where(sql`${t.status} = 'pending'`),

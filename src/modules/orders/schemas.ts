@@ -55,6 +55,24 @@ export const OrderItemSchema = z.object({
 });
 
 /** An order as its customer sees it. Amounts are those it was placed with, in kobo. */
+/**
+ * A walk-in order entered at the counter: pickup only, ASAP. Name and phone are optional. Prices
+ * and totals are never read from the client.
+ */
+export const CreateCounterOrderBody = z
+  .object({
+    items: CartLinesSchema,
+    customerName: z.string().trim().min(1).max(101).optional(),
+    phone: z.string().max(20).optional().openapi({ description: 'Nigerian number, if given.' }),
+    kitchenNote: z.string().trim().max(300).optional(),
+  })
+  .openapi('CreateCounterOrderRequest');
+export type CreateCounterOrderInput = z.infer<typeof CreateCounterOrderBody>;
+
+export const CancelOrderBody = z
+  .object({ reason: z.string().trim().min(1).max(300) })
+  .openapi('CancelOrderRequest');
+
 export const OrderSchema = z
   .object({
     code: z.string(),
