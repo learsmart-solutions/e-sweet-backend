@@ -30,3 +30,8 @@ RESEND_API_KEY=
 EMAIL_FROM=
 # Where replies to code emails go (the support inbox). Not a secret.
 EMAIL_REPLY_TO=
+
+# Paystack secret key: calls the API and checks webhook signatures. A secret. Use a TEST key
+# (sk_test_...) everywhere but production; the Worker refuses a live key outside production and a
+# test key in production. npx wrangler secret put PAYSTACK_SECRET_KEY --env <env>
+PAYSTACK_SECRET_KEY=

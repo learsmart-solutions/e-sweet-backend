@@ -906,7 +906,9 @@ describe('logout and sessions', () => {
 
     expect((await staff.call('GET', '/staff/me', { cookie })).status).toBe(401);
     const [name, value] = cookie.split('=') as [string, string];
-    expect((await client.me(`${name}=x${value.slice(1)}`)).status).toBe(401);
+    // Always a different first character: a token that already starts with x would stay valid.
+    const forged = `${value.startsWith('x') ? 'y' : 'x'}${value.slice(1)}`;
+    expect((await client.me(`${name}=${forged}`)).status).toBe(401);
   });
 
   it('session IPs are not stored', async () => {

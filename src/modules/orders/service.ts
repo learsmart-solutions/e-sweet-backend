@@ -17,6 +17,7 @@ import {
   listCustomerOrderRows,
   listOrderEvents,
   listOrderItems,
+  listUnpaidWebOrderIds,
   moveOrderStatus,
   type OrderRow,
   type StampedStatus,
@@ -300,3 +301,44 @@ export const IDEMPOTENCY_KEY_HOURS = 24;
 /** Daily job: forgets keys past their 24 hours. Safe to run twice. */
 export const cleanUpIdempotencyKeys = (db: Executor): Promise<number> =>
   deleteKeysOlderThan(db, IDEMPOTENCY_KEY_HOURS);
+
+/** What payments needs to know about an order: never its customer's details. */
+export type PayableOrder = {
+  id: string;
+  code: string;
+  status: OrderStatus;
+  totalKobo: number;
+};
+
+const payable = (row: OrderRow): PayableOrder => ({
+  id: row.id,
+  code: row.code,
+  status: row.status,
+  totalKobo: row.totalKobo,
+});
+
+/** The customer's own order by code, for paying it; undefined for anyone else's. */
+export const findCustomerOrderForPayment = async (
+  db: Executor,
+  customerId: string,
+  code: string,
+): Promise<PayableOrder | undefined> => {
+  const row = await findCustomerOrderByCode(db, customerId, code);
+  return row && payable(row);
+};
+
+/** An order by id, for processing a payment that names it. */
+export const findOrderForPayment = async (
+  db: Executor,
+  orderId: string,
+): Promise<PayableOrder | undefined> => {
+  const row = await findOrder(db, orderId);
+  return row && payable(row);
+};
+
+/** Web orders still awaiting payment `minutes` after they were placed, oldest first. */
+export const listUnpaidWebOrders = (
+  db: Executor,
+  minutes: number,
+  limit = 100,
+): Promise<string[]> => listUnpaidWebOrderIds(db, minutes, limit);

@@ -38,6 +38,9 @@ export const ERROR_STATUS = {
   // Checkout
   STORE_CLOSED: 409,
   ITEM_UNAVAILABLE: 409,
+  // Payments
+  ORDER_NOT_PAYABLE: 409,
+  PAYMENT_IN_PROGRESS: 409,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -75,6 +78,8 @@ const DEFAULT_MESSAGE: Record<ErrorCode, string> = {
   INVITE_INVALID: 'This invite link is not valid or has expired. Ask for a new one.',
   STORE_CLOSED: 'We are not taking orders right now.',
   ITEM_UNAVAILABLE: 'An item in your bag is not available right now.',
+  ORDER_NOT_PAYABLE: 'This order is no longer waiting for payment.',
+  PAYMENT_IN_PROGRESS: 'Your payment is being set up. Try again in a moment.',
 };
 
 /** The fixed, safe message for a code (what AppError uses when none is given). */

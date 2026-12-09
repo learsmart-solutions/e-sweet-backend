@@ -60,7 +60,9 @@
                   "PROFILE_INCOMPLETE",
                   "INVITE_INVALID",
                   "STORE_CLOSED",
-                  "ITEM_UNAVAILABLE"
+                  "ITEM_UNAVAILABLE",
+                  "ORDER_NOT_PAYABLE",
+                  "PAYMENT_IN_PROGRESS"
                 ]
               },
               "message": {
@@ -936,6 +938,46 @@
           "itemCount",
           "totalKobo"
         ]
+      },
+      "Checkout": {
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Send the customer here to pay. Paystack sends them back to /orders/{code}."
+          },
+          "reference": {
+            "type": "string",
+            "example": "ESP-0f8e2c1a-1111-4222-8333-444455556666"
+          }
+        },
+        "required": ["authorizationUrl", "reference"]
+      },
+      "PaymentState": {
+        "type": "object",
+        "properties": {
+          "orderStatus": {
+            "type": "string",
+            "enum": [
+              "awaiting_payment",
+              "received",
+              "preparing",
+              "ready",
+              "out_for_delivery",
+              "completed",
+              "cancelled",
+              "rejected",
+              "expired"
+            ]
+          },
+          "paymentStatus": {
+            "type": ["string", "null"],
+            "enum": ["pending", "succeeded", "failed", "abandoned", null],
+            "description": "The latest attempt; null before the customer starts paying."
+          }
+        },
+        "required": ["orderStatus", "paymentStatus"]
       }
     },
     "parameters": {}
@@ -2707,6 +2749,161 @@
           },
           "401": {
             "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{code}/pay": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Start paying for an order on Paystack; a second tap returns the same checkout",
+        "description": "Charges the order total the server computed. Send the customer to authorizationUrl. The order moves to received only when Paystack confirms the payment to the server. Return page: after paying, Paystack sends the customer to /orders/{code} on the site they paid from, adding ?trxref=<reference>&reference=<reference>. That page calls GET /api/orders/{code}/payment (every 2–3 s, for up to about a minute) until orderStatus leaves awaiting_payment, showing \"Confirming your payment…\" meanwhile. The query parameters are for display only; the server never trusts them.",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The checkout to send the customer to.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Checkout" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (not sent from our site).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND, also for another customer’s order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "ORDER_NOT_PAYABLE (no longer awaiting payment), or PAYMENT_IN_PROGRESS (another tap is setting up the checkout: try again in a moment).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: Paystack could not be reached. Try again.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{code}/payment": {
+      "get": {
+        "tags": ["Payments"],
+        "summary": "Where an order’s payment stands; call it when the customer is back from Paystack",
+        "description": "While the order awaits payment, the server asks Paystack first, so a payment made a moment ago is recorded even if Paystack’s webhook has not arrived yet.",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The order’s status and its latest payment’s status.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PaymentState" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND, also for another customer’s order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/paystack/webhook": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Paystack’s webhook (server to server; not for the website)",
+        "description": "Accepted only with a valid x-paystack-signature over the raw body. charge.success is stored once and checked with Paystack’s Verify before any order is paid.",
+        "responses": {
+          "200": {
+            "description": "Received, also for events we ignore and signed bodies we cannot read (those are logged).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "received": { "type": "boolean", "enum": [true] }
+                  },
+                  "required": ["received"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or wrong signature.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

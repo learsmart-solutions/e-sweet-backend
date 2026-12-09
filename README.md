@@ -118,7 +118,7 @@ unset DATABASE_URL DATABASE_BRANCH STAGING_DB_URL
 npm run deploy:staging
 ```
 
-Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUTH_SECRET` and `RESEND_API_KEY`). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version. Create the Resend key with "Sending access" only, limited to the `mail.e-sweet.ng` domain, so a leaked key can send code emails and nothing else.
+Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUTH_SECRET`, `RESEND_API_KEY` and `PAYSTACK_SECRET_KEY`). When a task adds a name, set it with `npx wrangler secret put <NAME> --env staging` before deploying; deploys fail until every listed secret is set, and `secret put` itself deploys a new version. Create the Resend key with "Sending access" only, limited to the `mail.e-sweet.ng` domain, so a leaked key can send code emails and nothing else. Staging and preview take Paystack's **test** secret key; the Worker refuses a live key there. In the Paystack dashboard (Settings → API Keys & Webhooks), set the test webhook URL to `https://<staging site>/api/payments/paystack/webhook`.
 
 **Is this staging?**
 
@@ -131,6 +131,15 @@ Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUT
 - Worker: `npx wrangler deployments list --env staging`, then `npx wrangler rollback --env staging`. This doesn't touch the database. After the very first deploy there is nothing to roll back to; `npx wrangler delete --env staging` removes the staging Worker instead.
 - Database: drizzle migrations only go forward. To undo one on staging, restore the `staging` branch to a point in time before it, or reset it from its parent, in the Neon console; then fix the migration in a new PR.
 - Hyperdrive: `npx wrangler hyperdrive delete <id>` and create it again.
+
+## Online payments (Paystack)
+
+1. The site calls `POST /api/orders/{code}/pay` and sends the customer to the `authorizationUrl` it gets back.
+2. After paying, Paystack sends the customer to **`/orders/{code}`** on the site they paid from, adding `?trxref=<reference>&reference=<reference>`. The customer app owns that page.
+3. That page calls `GET /api/orders/{code}/payment` every 2–3 seconds, for up to about a minute, until `orderStatus` leaves `awaiting_payment`, and shows "Confirming your payment…" meanwhile. The query parameters are for display only: the order is paid only when Paystack confirms it to the server (webhook, then Verify).
+4. Unpaid orders expire 30 minutes after checkout started (or after they were placed, if checkout never started). A charge Paystack still reports in flight (bank transfer, USSD) is given up to 2 hours.
+
+The customer pays Paystack's fee: turn on "customer pays fees" in the Paystack dashboard, test and live.
 
 ## Scripts
 
