@@ -76,7 +76,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await conn.client.query('truncate orders, order_day_numbers, audit_log cascade');
+  // audit_log is append-only, so it is never emptied: tests find their rows by order code.
+  await conn.client.query('truncate orders, order_day_numbers cascade');
 });
 
 afterAll(async () => {
@@ -241,7 +242,9 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
       payer_name: 'T. Bello',
     });
     const audit = await one<{ action: string; actor_id: string; after: Record<string, unknown> }>(
-      `select action, actor_id, after from audit_log where action = 'payment.manual_confirmed'`,
+      `select action, actor_id, after from audit_log
+       where action = 'payment.manual_confirmed' and after->>'orderCode' = $1`,
+      [code],
     );
     expect(audit).toMatchObject({
       actor_id: staffId.counter,
