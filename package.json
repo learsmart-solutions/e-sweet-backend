@@ -19,6 +19,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "node db/seed/run.mjs",
     "deploy:staging": "wrangler deploy --env staging",
+    "deploy:production": "node scripts/check-production-config.mjs && wrangler deploy --env production",
     "openapi": "node scripts/openapi.mjs",
     "admin:create": "node scripts/admin-create.mjs"
   },
