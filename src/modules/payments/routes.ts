@@ -117,7 +117,7 @@ const confirmManualRoute = createRoute({
     'Never from the customer’s phone screen. Records the payment and sends the order to the ' +
     'kitchen with its call-out number.',
   security: staffAuth,
-  middleware: [noStore(), csrf(), requireStaff(), requireRole('counter', 'admin')] as const,
+  middleware: [noStore(), csrf(), requireStaff(), requireRole('attendant', 'admin')] as const,
   request: { params: PayOrderParam, body: jsonBody(ConfirmManualPaymentBody) },
   responses: {
     200: json(OrderSchema, 'Paid; the order is with the kitchen.'),
@@ -137,7 +137,7 @@ const counterTotalsRoute = createRoute({
   summary: 'Counter money confirmed on a Lagos day, by channel and staff member',
   description: 'For the end-of-day check against the POS and bank statement.',
   security: staffAuth,
-  middleware: [noStore(), requireStaff(), requireRole('counter', 'admin')] as const,
+  middleware: [noStore(), requireStaff(), requireRole('attendant', 'admin')] as const,
   request: { query: CounterTotalsQuery },
   responses: {
     200: json(CounterTotalsSchema, 'The day’s totals.'),

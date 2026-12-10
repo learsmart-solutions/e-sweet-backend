@@ -37,16 +37,16 @@ describe('redact', () => {
   it('replaces personal values at any depth and in arrays, whatever the key case', () => {
     expect(
       redact({
-        role: 'kitchen',
+        role: 'chef',
         Email: 'a@b.ng',
         order: { customerEmail: 'c@d.ng', recipientName: 'Ada', deliveryAddress: { line1: 'x' } },
-        people: [{ fullName: 'Ada Obi', phoneNumber: '08012345678', role: 'counter' }],
+        people: [{ fullName: 'Ada Obi', phoneNumber: '08012345678', role: 'attendant' }],
       }),
     ).toEqual({
-      role: 'kitchen',
+      role: 'chef',
       Email: CHANGED,
       order: { customerEmail: CHANGED, recipientName: CHANGED, deliveryAddress: CHANGED },
-      people: [{ fullName: CHANGED, phoneNumber: CHANGED, role: 'counter' }],
+      people: [{ fullName: CHANGED, phoneNumber: CHANGED, role: 'attendant' }],
     });
   });
 

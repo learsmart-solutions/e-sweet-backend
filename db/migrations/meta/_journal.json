@@ -106,6 +106,13 @@
       "when": 1796823340009,
       "tag": "0014_report_paid_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796919264343,
+      "tag": "0015_staff_role_names",
+      "breakpoints": true
     }
   ]
 }

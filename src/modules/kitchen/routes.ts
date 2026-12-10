@@ -15,19 +15,19 @@ const json = <T>(schema: T, description: string) => ({
 });
 
 /**
- * Who may make each move, as the shop runs it (agreed on #21): the counter sends an order to the
- * kitchen (accept) or turns it away, the kitchen does too and marks it ready; the driver's
+ * Who may make each move, as the shop runs it (agreed on #21): the attendant sends an order to the
+ * kitchen (accept) or turns it away, the chef does too and marks it ready; the driver's
  * "Picked up" is out-for-delivery, and only drivers deliver or report a failed delivery; pickup
- * orders are handed over at the counter.
+ * orders are handed over at the counter by the attendant.
  */
 const MOVE_ROLES: Record<BoardAction, [StaffRole, ...StaffRole[]]> = {
-  accept: ['counter', 'kitchen', 'admin'],
-  reject: ['counter', 'kitchen', 'admin'],
-  ready: ['kitchen', 'admin'],
-  'out-for-delivery': ['dispatcher', 'admin'],
-  delivered: ['dispatcher', 'admin'],
-  'delivery-failed': ['dispatcher', 'admin'],
-  collected: ['counter', 'admin'],
+  accept: ['attendant', 'chef', 'admin'],
+  reject: ['attendant', 'chef', 'admin'],
+  ready: ['chef', 'admin'],
+  'out-for-delivery': ['driver', 'admin'],
+  delivered: ['driver', 'admin'],
+  'delivery-failed': ['driver', 'admin'],
+  collected: ['attendant', 'admin'],
 };
 
 const SUMMARIES: Record<BoardAction, string> = {
@@ -55,7 +55,7 @@ const boardRoute = createRoute({
   summary: 'The staff board: paid orders still in progress',
   description:
     'Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. ' +
-    'Any staff role. Phone and address are filled in for dispatcher and admin only.',
+    'Any staff role. Phone and address are filled in for driver and admin only.',
   security: staffAuth,
   middleware: [noStore(), requireStaff()] as const,
   request: { query: BoardQuery },

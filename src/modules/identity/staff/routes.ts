@@ -59,7 +59,7 @@ const createInviteRoute = () =>
     method: 'post',
     path: '/invites',
     tags: ['Staff'],
-    summary: 'Admin: invite an email as kitchen, counter or dispatcher staff (valid 48 h)',
+    summary: 'Admin: invite an email as a chef, attendant or driver (valid 48 h)',
     security: cookieAuth,
     middleware: [requireStaff(), requireRole('admin')] as const,
     request: { body: jsonBody(InviteBody) },

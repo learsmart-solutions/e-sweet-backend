@@ -442,10 +442,10 @@ describe('orders.transition', () => {
   it('records the staff member who moved it', async () => {
     const id = await placedOrderId();
     const { rows } = await conn.client.query(
-      `insert into staff_users (name, email, role) values ('Chef', $1, 'kitchen') returning id`,
+      `insert into staff_users (name, email, role) values ('Chef', $1, 'chef') returning id`,
       [`chef-${randomUUID()}@esweet.test`],
     );
-    const chef: OrderActor = { kind: 'staff', staffId: rows[0].id, role: 'kitchen' };
+    const chef: OrderActor = { kind: 'staff', staffId: rows[0].id, role: 'chef' };
     await move(id, 'received');
     await move(id, 'preparing', chef);
     const event = await conn.client.query(
@@ -455,7 +455,7 @@ describe('orders.transition', () => {
     expect(event.rows[0]).toEqual({
       actor_kind: 'staff',
       actor_id: rows[0].id,
-      actor_role: 'kitchen',
+      actor_role: 'chef',
     });
     expect(await stateOf(id)).toMatchObject({ accepted: true });
   });
