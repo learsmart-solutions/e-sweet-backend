@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../shared/tx';
 import {
   idempotencyKeys,
@@ -192,6 +192,48 @@ export const listCustomerOrderRows = (
     .where(eq(orders.userId, userId))
     .orderBy(desc(orders.createdAt), desc(orders.code))
     .limit(limit);
+
+/** The order feed's version: every status change adds one (see bumpOrderFeed). */
+export const readFeedVersion = async (db: Executor): Promise<number> => {
+  const row = (
+    await db.select({ version: orderFeed.version }).from(orderFeed).where(eq(orderFeed.id, 1))
+  )[0];
+  // The migration inserts the row; without it no change could ever be seen.
+  if (!row) throw new Error('order_feed has no row');
+  return row.version;
+};
+
+/** Statuses on the kitchen board: paid and not finished (orders_board_idx). */
+export const BOARD_STATUSES = ['received', 'preparing', 'ready', 'out_for_delivery'] as const;
+
+/** Orders on the board, the longest-paid first. */
+export const listBoardRows = (db: Executor, limit: number): Promise<OrderRow[]> =>
+  db
+    .select()
+    .from(orders)
+    .where(inArray(orders.status, [...BOARD_STATUSES]))
+    .orderBy(asc(orders.receivedAt), asc(orders.code))
+    .limit(limit);
+
+export const findOrderByCode = async (db: Executor, code: string): Promise<OrderRow | undefined> =>
+  (await db.select().from(orders).where(eq(orders.code, code)).limit(1))[0];
+
+/** The lines of several orders, each order's in the customer's order. */
+export const listItemsOfOrders = async (
+  db: Executor,
+  orderIds: string[],
+): Promise<Pick<OrderItemRow, 'orderId' | 'name' | 'quantity'>[]> =>
+  orderIds.length === 0
+    ? []
+    : db
+        .select({
+          orderId: orderItems.orderId,
+          name: orderItems.name,
+          quantity: orderItems.quantity,
+        })
+        .from(orderItems)
+        .where(inArray(orderItems.orderId, orderIds))
+        .orderBy(asc(orderItems.orderId), asc(orderItems.position));
 
 /** Deletes keys older than the retention; returns how many. */
 export const deleteKeysOlderThan = async (db: Executor, hours: number): Promise<number> =>
