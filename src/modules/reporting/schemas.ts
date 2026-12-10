@@ -62,6 +62,14 @@ export const DailyReportSchema = z
         description:
           'count and revenueKobo cover kept orders; largest revenue first, ties by name.',
       }),
+    unsentAlerts: z
+      .number()
+      .int()
+      .openapi({
+        description:
+          'Support alerts (money needing attention) that failed to send or are still waiting, right ' +
+          'now rather than for the day. Above 0 means someone should check the support inbox setup.',
+      }),
   })
   .openapi('DailyReport');
 export type DailyReport = z.infer<typeof DailyReportSchema>;

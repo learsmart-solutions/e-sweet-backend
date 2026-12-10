@@ -66,7 +66,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await conn.client.query('truncate orders, order_day_numbers cascade');
+  await conn.client.query('truncate orders, order_day_numbers, notification_outbox cascade');
 });
 
 afterAll(async () => {
@@ -150,10 +150,38 @@ type Report = {
   byFulfilment: (Line & { fulfilmentType: string })[];
   bySource: (Line & { source: string })[];
   byPaymentChannel: (Line & { provider: string; channel: string; receivedKobo: number })[];
+  unsentAlerts: number;
 };
 const dayReport = async (date: string) => (await (await report(date)).json()) as Report;
 
+/** Puts outbox rows straight in: [kind, status, days old]. Alerts have no user, emails a made-up one. */
+const putOutboxRows = async (rows: [kind: string, status: string, daysOld: number][]) => {
+  for (const [kind, status, daysOld] of rows) {
+    await conn.client.query(
+      `insert into notification_outbox (kind, dedupe_key, user_id, payload, status, created_at)
+       values ($1, $2, case when $1 = 'payment_needs_attention' then null else gen_random_uuid() end,
+               '{}'::jsonb, $3, now() - make_interval(days => $4))`,
+      [kind, `test:${randomUUID()}`, status, daysOld],
+    );
+  }
+};
+
 describe('GET /api/admin/reports/daily', () => {
+  it('counts support alerts that failed or are still waiting, so none is lost quietly', async () => {
+    await conn.client.query('truncate notification_outbox');
+    await putOutboxRows([
+      ['payment_needs_attention', 'failed', 2],
+      ['payment_needs_attention', 'pending', 0],
+      ['payment_needs_attention', 'sending', 0],
+      ['payment_needs_attention', 'sent', 0],
+      ['payment_needs_attention', 'skipped', 0],
+      ['order_confirmed', 'failed', 0],
+    ]);
+    expect((await dayReport('2026-12-07')).unsentAlerts).toBe(3);
+    await conn.client.query('truncate notification_outbox');
+    expect((await dayReport('2026-12-07')).unsentAlerts).toBe(0);
+  });
+
   it('totals the day’s paid orders by fulfilment, source and payment channel', async () => {
     await paidWebOrder(deliveryBody, '2026-12-07T10:00:00Z', 'card');
     await paidWebOrder(pickupBody, '2026-12-07T12:00:00Z', 'bank_transfer');
@@ -335,6 +363,7 @@ describe('GET /api/admin/reports/daily', () => {
       byFulfilment: [],
       bySource: [],
       byPaymentChannel: [],
+      unsentAlerts: 0,
     });
   });
 

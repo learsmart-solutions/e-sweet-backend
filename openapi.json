@@ -602,6 +602,10 @@
               "required": ["provider", "channel", "count", "revenueKobo", "receivedKobo"]
             },
             "description": "count and revenueKobo cover kept orders; largest revenue first, ties by name."
+          },
+          "unsentAlerts": {
+            "type": "integer",
+            "description": "Support alerts (money needing attention) that failed to send or are still waiting, right now rather than for the day. Above 0 means someone should check the support inbox setup."
           }
         },
         "required": [
@@ -615,7 +619,8 @@
           "refunds",
           "byFulfilment",
           "bySource",
-          "byPaymentChannel"
+          "byPaymentChannel",
+          "unsentAlerts"
         ]
       },
       "CodeSent": {

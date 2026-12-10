@@ -386,6 +386,67 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
 
 // --- cancel, list and expiry ----------------------------------------------------------------
 
+describe('support alerts for counter money', () => {
+  const alertsFor = async (code: string) =>
+    (
+      await conn.client.query<{ payload: Record<string, unknown> }>(
+        `select payload from notification_outbox
+         where kind = 'payment_needs_attention' and payload->>'orderCode' = $1`,
+        [code],
+      )
+    ).rows.map((r) => r.payload);
+
+  it('alerts support once when a counter transfer is more than the total', async () => {
+    const { code } = await entered();
+    const res = await confirm('attendant', code, { amountReceivedKobo: PICKUP_TOTAL + 10_000 });
+    expect(res.status).toBe(200);
+    expect(await alertsFor(code)).toEqual([
+      expect.objectContaining({ reason: 'COUNTER_OVERPAID', amountKobo: 10_000 }),
+    ]);
+  });
+
+  it('does not alert for an exact payment, or for cash with change given', async () => {
+    const exact = await entered();
+    expect((await confirm('attendant', exact.code)).status).toBe(200);
+    const cash = await entered();
+    expect(
+      (await confirm('attendant', cash.code, { channel: 'cash', amountReceivedKobo: 1_000_000 }))
+        .status,
+    ).toBe(200);
+    expect(await alertsFor(exact.code)).toEqual([]);
+    expect(await alertsFor(cash.code)).toEqual([]);
+  });
+
+  it('alerts support once when a paid counter order is rejected or cancelled by the kitchen', async () => {
+    const kitchen = (code: string, action: string, reason: string) =>
+      staff.call('POST', `/kitchen/orders/${code}/${action}`, {
+        cookie: cookie.chef,
+        body: { reason },
+      });
+    const rejected = await entered();
+    expect((await confirm('attendant', rejected.code)).status).toBe(200);
+    expect((await kitchen(rejected.code, 'reject', 'Out of rice')).status).toBe(200);
+
+    const cancelled = await entered();
+    expect((await confirm('attendant', cancelled.code, { channel: 'cash' })).status).toBe(200);
+    expect(
+      (
+        await staff.call('POST', `/kitchen/orders/${cancelled.code}/accept`, {
+          cookie: cookie.chef,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await kitchen(cancelled.code, 'cancel', 'Burnt')).status).toBe(200);
+
+    expect(await alertsFor(rejected.code)).toEqual([
+      expect.objectContaining({ reason: 'REJECTED_AFTER_PAYMENT', note: 'Out of rice' }),
+    ]);
+    expect(await alertsFor(cancelled.code)).toEqual([
+      expect.objectContaining({ reason: 'CANCELLED_AFTER_PAYMENT', note: 'Burnt' }),
+    ]);
+  });
+});
+
 describe('cancel, list and expiry', () => {
   it('cancels an unpaid order with a reason; a paid or cancelled one cannot be cancelled or paid', async () => {
     const { code } = await entered();

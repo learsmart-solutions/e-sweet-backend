@@ -5,6 +5,7 @@ import { customerEmailOf } from '../../src/modules/identity';
 import {
   MAX_ALERT_ATTEMPTS,
   MAX_SEND_ATTEMPTS,
+  cleanUpOutbox,
   sendDueNotifications,
   type NotificationSender,
   type OutgoingEmail,
@@ -333,6 +334,37 @@ describe('what gets queued', () => {
 });
 
 // --- sending ---------------------------------------------------------------------------------
+
+/** Puts outbox rows straight in: [kind, status, days old]. Alerts have no user, emails a made-up one. */
+const putOutboxRows = async (rows: [kind: string, status: string, daysOld: number][]) => {
+  for (const [kind, status, daysOld] of rows) {
+    await conn.client.query(
+      `insert into notification_outbox (kind, dedupe_key, user_id, payload, status, created_at)
+       values ($1, $2, case when $1 = 'payment_needs_attention' then null else gen_random_uuid() end,
+               '{}'::jsonb, $3, now() - make_interval(days => $4))`,
+      [kind, `test:${randomUUID()}`, status, daysOld],
+    );
+  }
+};
+
+describe('cleanUpOutbox (daily job)', () => {
+  it('deletes sent and skipped messages older than 30 days, and keeps everything else', async () => {
+    await conn.client.query('truncate notification_outbox');
+    await putOutboxRows([
+      ['order_confirmed', 'sent', 31],
+      ['payment_needs_attention', 'skipped', 31],
+      ['order_confirmed', 'sent', 29],
+      ['payment_needs_attention', 'failed', 40],
+      ['payment_needs_attention', 'pending', 40],
+    ]);
+    expect(await cleanUpOutbox(conn.db)).toBe(2);
+    const left = await conn.client.query<{ status: string }>(
+      'select status from notification_outbox order by status',
+    );
+    expect(left.rows.map((r) => r.status)).toEqual(['failed', 'pending', 'sent']);
+    expect(await cleanUpOutbox(conn.db)).toBe(0);
+  });
+});
 
 describe('sendDueNotifications (cron)', () => {
   it('sends each message once, to the customer or to support, and marks it sent', async () => {

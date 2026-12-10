@@ -452,6 +452,16 @@ export const confirmManualPayment = async (
         confirmedByStaffId: staff.id,
         payerName: input.payerName ?? null,
       });
+      if (!cash && over > 0) {
+        // A transfer or card payment can't be handed back across the counter: support refunds it.
+        await queuePaymentAlert(tx, {
+          key: paymentId,
+          reason: 'COUNTER_OVERPAID',
+          orderCode: order.code,
+          amountKobo: over,
+          reference: null,
+        });
+      }
       await transition(tx, order.id, 'received', {
         kind: 'staff',
         staffId: staff.id,

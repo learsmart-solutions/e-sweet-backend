@@ -9,6 +9,8 @@ import {
   insertMessage,
   retryMessageLater,
   type OutboxRow,
+  countUnsent,
+  deleteFinishedBefore,
 } from './repo';
 import type { NotificationSender, OutgoingEmail } from './sender';
 import type { NotificationKind } from './tables';
@@ -54,7 +56,8 @@ export type AttentionReason =
   | 'CURRENCY_MISMATCH'
   | 'REJECTED_AFTER_PAYMENT'
   | 'CANCELLED_AFTER_PAYMENT'
-  | 'DELIVERY_FAILED_AFTER_PAYMENT';
+  | 'DELIVERY_FAILED_AFTER_PAYMENT'
+  | 'COUNTER_OVERPAID';
 
 /**
  * Queues an alert to the business (support) about money that needs attention. No customer details:
@@ -90,6 +93,17 @@ export const queuePaymentAlert = async (
   });
 };
 
+/** Sent and skipped messages are kept this long, then the daily job deletes them. */
+export const OUTBOX_KEEP_DAYS = 30;
+
+/** Daily job: deletes sent and skipped messages older than OUTBOX_KEEP_DAYS. Returns how many. */
+export const cleanUpOutbox = (exec: Executor): Promise<number> =>
+  deleteFinishedBefore(exec, OUTBOX_KEEP_DAYS);
+
+/** Support alerts that failed or haven't gone yet, for the daily report: none is lost quietly. */
+export const countUnsentAlerts = (exec: Executor): Promise<number> =>
+  countUnsent(exec, 'payment_needs_attention');
+
 const ALERT_TEXT: Record<AttentionReason, string> = {
   PAID_AFTER_EXPIRY:
     'The customer paid after the order had expired. The order did not go to the kitchen.',
@@ -101,6 +115,8 @@ const ALERT_TEXT: Record<AttentionReason, string> = {
   REJECTED_AFTER_PAYMENT: 'The kitchen rejected this order after it was paid.',
   CANCELLED_AFTER_PAYMENT: 'This order was cancelled after it was paid.',
   DELIVERY_FAILED_AFTER_PAYMENT: 'This paid order could not be delivered and was cancelled.',
+  COUNTER_OVERPAID:
+    'A counter payment was more than the order total. The amount is the extra to give back.',
 };
 
 const CHANNEL_NAMES: Record<string, string> = {

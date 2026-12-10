@@ -125,3 +125,31 @@ export const retryMessageLater = async (
       .where(heldBy(claim))
       .returning({ id: notificationOutbox.id })
   ).length === 1;
+
+/** Deletes sent and skipped messages created more than `days` days ago. Returns how many. */
+export const deleteFinishedBefore = async (exec: Executor, days: number): Promise<number> =>
+  (
+    await exec
+      .delete(notificationOutbox)
+      .where(
+        and(
+          inArray(notificationOutbox.status, ['sent', 'skipped']),
+          sql`${notificationOutbox.createdAt} < now() - make_interval(days => ${days}::int)`,
+        ),
+      )
+      .returning({ id: notificationOutbox.id })
+  ).length;
+
+/** Messages of this kind not sent yet: pending, being sent, or given up (failed). */
+export const countUnsent = async (exec: Executor, kind: NotificationKind): Promise<number> => {
+  const [row] = await exec
+    .select({ n: sql<number>`count(*)::int` })
+    .from(notificationOutbox)
+    .where(
+      and(
+        eq(notificationOutbox.kind, kind),
+        inArray(notificationOutbox.status, ['pending', 'sending', 'failed']),
+      ),
+    );
+  return row?.n ?? 0;
+};
