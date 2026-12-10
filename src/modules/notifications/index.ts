@@ -3,6 +3,8 @@ export type { NotificationSender, OutgoingEmail } from './sender';
 export {
   MAX_ALERT_ATTEMPTS,
   MAX_SEND_ATTEMPTS,
+  cleanUpOutbox,
+  countUnsentAlerts,
   queueCustomerOrderEmail,
   queuePaymentAlert,
   sendDueNotifications,

@@ -1,3 +1,4 @@
+import { countUnsentAlerts } from '../notifications';
 import { AppError } from '../../shared/errors';
 import { lagosDayRangeUtc } from '../../shared/time';
 import type { Executor } from '../../shared/tx';
@@ -66,5 +67,6 @@ export const dailyReport = async (db: Executor, date: string): Promise<DailyRepo
       const [provider = '', channel = ''] = key.split('|');
       return { provider, channel, ...l };
     }),
+    unsentAlerts: await countUnsentAlerts(db),
   };
 };

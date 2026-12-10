@@ -3,7 +3,11 @@ import {
   cleanUpSignInCounters,
   customerEmailOf,
 } from '../modules/identity';
-import { sendDueNotifications, type NotificationSender } from '../modules/notifications';
+import {
+  cleanUpOutbox,
+  sendDueNotifications,
+  type NotificationSender,
+} from '../modules/notifications';
 import { cleanUpIdempotencyKeys } from '../modules/orders';
 import {
   expireUnpaidOrders,
@@ -45,6 +49,7 @@ const JOBS: Record<string, readonly Job[]> = {
     { name: 'clean_up_sign_in_counters', run: cleanUpSignInCounters },
     { name: 'clean_up_customer_counters', run: cleanUpCustomerCounters },
     { name: 'clean_up_idempotency_keys', run: cleanUpIdempotencyKeys },
+    { name: 'clean_up_outbox', run: cleanUpOutbox },
   ],
   [PAYMENTS_CRON]: [
     // Retry first: a stored, paid event must pay its order before the sweeper considers expiring it.
