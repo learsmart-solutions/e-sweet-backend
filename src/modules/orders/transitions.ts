@@ -9,8 +9,10 @@ export const TERMINAL_STATUSES: readonly OrderStatus[] = [
 ];
 
 /**
- * The allowed moves (the internal statuses in CLAUDE.md; a failed delivery, out_for_delivery →
- * cancelled, agreed on #19 and #21). A move listed for only one fulfilment type names it; anything not here is refused. Who may make a move is checked by the route making it.
+ * The allowed moves between the statuses in ORDER_STATUSES (tables.ts). A failed delivery,
+ * out_for_delivery → cancelled, was agreed on #19 and #21. A move listed for only one fulfilment
+ * type names it; anything not here is refused. Who may make a move is checked by the route making
+ * it.
  */
 const MOVES: Record<OrderStatus, readonly (OrderStatus | [OrderStatus, FulfilmentType])[]> = {
   awaiting_payment: ['received', 'cancelled', 'expired'],

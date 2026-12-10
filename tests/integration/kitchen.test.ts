@@ -390,6 +390,36 @@ describe('delivery and pickup moves', () => {
     expect((await boardOf('dispatcher')).orders.map((o) => o.code)).not.toContain(code);
   });
 
+  it('rejecting or failing to deliver a paid order queues exactly one alert to support', async () => {
+    const alertsFor = async (code: string) =>
+      (
+        await conn.client.query<{ payload: Record<string, unknown> }>(
+          `select payload from notification_outbox
+           where kind = 'payment_needs_attention' and payload->>'orderCode' = $1`,
+          [code],
+        )
+      ).rows.map((r) => r.payload);
+
+    const rejected = await paid();
+    expect((await act('kitchen', rejected, 'reject', { reason: 'Out of gas' })).status).toBe(200);
+    expect((await act('kitchen', rejected, 'reject', { reason: 'Out of gas' })).status).toBe(409);
+    expect(await alertsFor(rejected)).toEqual([
+      expect.objectContaining({ reason: 'REJECTED_AFTER_PAYMENT', note: 'Out of gas' }),
+    ]);
+
+    const failed = await readyOrder();
+    expect((await act('dispatcher', failed, 'out-for-delivery')).status).toBe(200);
+    const body = { reason: 'Customer unreachable' };
+    expect((await act('dispatcher', failed, 'delivery-failed', body)).status).toBe(200);
+    expect((await act('dispatcher', failed, 'delivery-failed', body)).status).toBe(409);
+    expect(await alertsFor(failed)).toEqual([
+      expect.objectContaining({
+        reason: 'DELIVERY_FAILED_AFTER_PAYMENT',
+        note: 'Customer unreachable',
+      }),
+    ]);
+  });
+
   it('refuses a failed delivery for an order not out for delivery, or a pickup order', async () => {
     const delivery = await readyOrder();
     const notOut = await act('dispatcher', delivery, 'delivery-failed', { reason: 'x' });

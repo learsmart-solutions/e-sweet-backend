@@ -231,7 +231,7 @@ export const transition = async (
   if (!moved) throw new AppError('INVALID_STATE_TRANSITION');
   // Paid: the order reaches the kitchen and gets the number they will call out.
   const callNumber = to === 'received' ? await assignDailyNumber(tx, orderId) : order.dailyNumber;
-  await queueMessagesFor(tx, order, from, to, callNumber);
+  await queueMessagesFor(tx, order, from, to, callNumber, reason);
 
   await insertOrderEvent(tx, {
     orderId,
@@ -265,6 +265,7 @@ const queueMessagesFor = async (
   from: OrderStatus,
   to: OrderStatus,
   callNumber: number | null,
+  reason: string | null,
 ) => {
   const about = { id: order.id, code: order.code, callNumber };
   if (order.userId) {
@@ -281,11 +282,17 @@ const queueMessagesFor = async (
   if ((to === 'rejected' || to === 'cancelled') && PAID_STATUSES.includes(from)) {
     await queuePaymentAlert(tx, {
       key: `order:${order.id}`,
-      reason: to === 'rejected' ? 'REJECTED_AFTER_PAYMENT' : 'CANCELLED_AFTER_PAYMENT',
+      reason:
+        to === 'rejected'
+          ? 'REJECTED_AFTER_PAYMENT'
+          : from === 'out_for_delivery'
+            ? 'DELIVERY_FAILED_AFTER_PAYMENT'
+            : 'CANCELLED_AFTER_PAYMENT',
       orderCode: order.code,
       orderId: order.id,
       amountKobo: order.totalKobo,
       reference: null,
+      ...(reason && { note: reason }),
     });
   }
 };
