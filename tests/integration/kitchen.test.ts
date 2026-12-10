@@ -660,4 +660,38 @@ describe('customer tracking', () => {
       'out_for_delivery',
     ]);
   });
+
+  it("gives the customer a fixed message on a rejected or cancelled paid order, never the staff's reason", async () => {
+    const view = async (code: string) =>
+      (await (await shop.call('GET', `/orders/${code}`, { cookie: customer.cookie })).json()) as {
+        status: string;
+        message: string | null;
+      };
+
+    const rejected = await paid();
+    expect(
+      (await act('chef', rejected, 'reject', { reason: 'Gas ran out, sorry Ada' })).status,
+    ).toBe(200);
+    expect(await view(rejected)).toMatchObject({
+      status: 'rejected',
+      message: "Your order couldn't be made. We'll refund you.",
+    });
+
+    const cancelled = await paid();
+    expect((await act('chef', cancelled, 'accept')).status).toBe(200);
+    expect((await act('chef', cancelled, 'cancel', { reason: 'Burnt the rice' })).status).toBe(200);
+    expect(await view(cancelled)).toMatchObject({
+      status: 'cancelled',
+      message: "Your order was cancelled. We'll refund you.",
+    });
+
+    const going = await paid();
+    expect(await view(going)).toMatchObject({ status: 'received', message: null });
+
+    for (const code of [rejected, cancelled]) {
+      const body = JSON.stringify(await view(code));
+      expect(body).not.toContain('Gas ran out');
+      expect(body).not.toContain('Burnt');
+    }
+  });
 });

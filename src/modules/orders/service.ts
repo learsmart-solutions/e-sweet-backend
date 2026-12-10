@@ -317,6 +317,18 @@ const queueMessagesFor = async (
   }
 };
 
+/**
+ * What the customer is told when a paid order ends without food. Fixed text: the staff's reason
+ * stays with staff and support.
+ */
+const customerMessage = (row: OrderRow): string | null => {
+  if (row.status === 'rejected') return "Your order couldn't be made. We'll refund you.";
+  if (row.status === 'cancelled' && row.receivedAt !== null) {
+    return "Your order was cancelled. We'll refund you.";
+  }
+  return null;
+};
+
 const orderView = async (db: Executor, row: OrderRow): Promise<OrderView> => {
   const items = await listOrderItems(db, row.id);
   const events = await listOrderEvents(db, row.id);
@@ -354,6 +366,7 @@ const orderView = async (db: Executor, row: OrderRow): Promise<OrderView> => {
     discountKobo: row.discountKobo,
     totalKobo: row.totalKobo,
     history: events.map((event) => ({ status: event.toStatus, at: event.at.toISOString() })),
+    message: customerMessage(row),
   };
 };
 

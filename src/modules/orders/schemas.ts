@@ -99,6 +99,15 @@ export const OrderSchema = z
     history: z
       .array(z.object({ status: OrderStatusSchema, at: z.iso.datetime() }))
       .openapi({ description: 'Every status the order has had, oldest first.' }),
+    message: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'A fixed message to show the customer when a paid order was rejected or cancelled (the ' +
+          'staff’s own reason is never shown); null otherwise.',
+        example: "Your order couldn't be made. We'll refund you.",
+      }),
   })
   .openapi('Order');
 export type OrderView = z.infer<typeof OrderSchema>;
