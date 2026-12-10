@@ -17,9 +17,9 @@ $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServ
 | Paystack business account activated, live keys available | Owner / lead | Live secret key in hand |
 | Paystack dashboard (live): webhook URL `https://<site>/api/payments/paystack/webhook`, "customer pays fees" on | Lead | Saved in the dashboard |
 | Resend: `mail.e-sweet.ng` verified; a production key with "Sending access" only | Lead | Key in hand |
-| Google Cloud OAuth client allows the live site's origin | Lead | Client ID known |
-| `/api/*` on the live domain reaches the production Worker (route or proxy, as for staging) | Lead | Agreed and configured |
-| Real values for `GOOGLE_CLIENT_ID`, `EMAIL_FROM`, `EMAIL_REPLY_TO` in `env.production` of `wrangler.jsonc`, merged | Backend | `npm run deploy:production` stops complaining about placeholders |
+| The Google OAuth client (the same client ID as staging) lists `https://e-sweet.ng` as an authorised JavaScript origin | Lead | Saved in Google Cloud |
+| `/api/*` on the live site reaches the production Worker: a service binding in the `e-sweet` and `esweet_admin` Workers forwards `/api/*` to `e-sweet-api-production` with the original URL and headers, tried on a preview link first | Backend (needs access to those two repos) | `https://e-sweet.ng/api/health` answers `{"status":"ok"}` |
+| The production Hyperdrive ID in `env.production` of `wrangler.jsonc` (2a), merged. The other production values are in: the staging Google client ID, `EMAIL_FROM` `e'sweet <codes@mail.e-sweet.ng>`, `EMAIL_REPLY_TO` `support@e-sweet.ng` | Backend | `npm run deploy:production` stops complaining about placeholders |
 | The real menu, prices, fees and opening hours written down | Owner | Ready to enter in the admin screen |
 
 ## 2. Production set-up (once)
