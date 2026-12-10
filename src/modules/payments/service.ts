@@ -1,5 +1,6 @@
 import * as audit from '../audit';
 import { staffNames } from '../identity';
+import { queuePaymentAlert, type PaidWith } from '../notifications';
 import {
   findCounterOrderForPayment,
   findCustomerOrderForPayment,
@@ -15,12 +16,13 @@ import { AppError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { kobo, subtract } from '../../shared/money';
 import { lagosDayRangeUtc } from '../../shared/time';
-import { withTx } from '../../shared/tx';
+import { withTx, type Executor } from '../../shared/tx';
 import type { PaystackGateway, VerifiedTransaction } from './gateway';
 import {
   closePendingPayment,
   countEventAttempt,
   counterTotalsBetween,
+  findSucceededPayment,
   insertManualPayment,
   findLatestPayment,
   findPaystackPayment,
@@ -97,7 +99,17 @@ const settleVerified = async (
   const problem = problemWith(payment, verified);
   if (problem) {
     // Money that arrived but does not match is someone's to look at; an unpaid checkout is not.
-    if (problem !== 'NOT_SUCCESSFUL') flag(payment, problem);
+    if (problem === 'AMOUNT_MISMATCH' || problem === 'CURRENCY_MISMATCH') {
+      flag(payment, problem);
+      const order = await findOrderForPayment(db, payment.orderId);
+      await queuePaymentAlert(db, {
+        key: `payment:${payment.id}`,
+        reason: problem,
+        orderCode: order?.code ?? '',
+        amountKobo: verified?.amountKobo ?? payment.amountKobo,
+        reference: payment.reference,
+      });
+    }
     return problem;
   }
   try {
@@ -108,7 +120,16 @@ const settleVerified = async (
         await transition(tx, order.id, 'received', { kind: 'system' });
         return 'paid';
       }
-      return order?.status === 'expired' ? 'PAID_AFTER_EXPIRY' : 'PAID_AFTER_CLOSE';
+      const late = order?.status === 'expired' ? 'PAID_AFTER_EXPIRY' : 'PAID_AFTER_CLOSE';
+      // In the same transaction as the payment record, so the alert can't be lost.
+      await queuePaymentAlert(tx, {
+        key: `payment:${payment.id}`,
+        reason: late,
+        orderCode: order?.code ?? '',
+        amountKobo: verified!.amountKobo,
+        reference: payment.reference,
+      });
+      return late;
     });
     if (outcome === 'PAID_AFTER_EXPIRY' || outcome === 'PAID_AFTER_CLOSE') flag(payment, outcome);
     if (outcome === 'paid') {
@@ -437,6 +458,10 @@ export const confirmManualPayment = async (
   logger.info({ event: 'payment_succeeded', entityType: 'order', entityId: order.id });
   return getCounterOrder(db, code);
 };
+
+/** How an order was paid (provider, channel, reference, amount), for a refund alert. */
+export const succeededPaymentOf = (db: Executor, orderId: string): Promise<PaidWith | undefined> =>
+  findSucceededPayment(db, orderId);
 
 /** Counter money confirmed on one Lagos day, by channel and by staff member, for the end-of-day check. */
 export const counterTotals = async (db: Db, date: string) => {

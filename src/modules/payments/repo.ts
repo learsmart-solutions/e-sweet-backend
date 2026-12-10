@@ -209,6 +209,27 @@ export const listUnprocessedEvents = (
     .orderBy(asc(webhookEvents.receivedAt))
     .limit(limit);
 
+/** The first succeeded payment of an order (the one that paid it), or undefined. */
+export const findSucceededPayment = async (
+  exec: Executor,
+  orderId: string,
+): Promise<
+  { provider: string; channel: string | null; reference: string; amountKobo: number } | undefined
+> =>
+  (
+    await exec
+      .select({
+        provider: payments.provider,
+        channel: payments.channel,
+        reference: payments.reference,
+        amountKobo: payments.amountKobo,
+      })
+      .from(payments)
+      .where(and(eq(payments.orderId, orderId), eq(payments.status, 'succeeded')))
+      .orderBy(asc(payments.paidAt))
+      .limit(1)
+  )[0];
+
 export type ManualPaymentValues = {
   orderId: string;
   amountKobo: number;

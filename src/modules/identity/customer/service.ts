@@ -2,7 +2,7 @@ import { isAPIError } from 'better-auth/api';
 import type { Db } from '../../../shared/db';
 import { AppError, errorFacts } from '../../../shared/errors';
 import { logger } from '../../../shared/logger';
-import { withTx } from '../../../shared/tx';
+import { withTx, type Executor } from '../../../shared/tx';
 import { CODE_MINUTES, CODE_TRIES, createCustomerAuth } from './auth';
 import {
   clearLoginFailures,
@@ -639,3 +639,7 @@ export const updateProfile = async (
 /** Sign-in attempts past the 15-minute window. Safe to run at any time, or twice. */
 export const cleanUpCustomerCounters = (db: Db): Promise<number> =>
   deleteExpiredCustomerCounters(db);
+
+/** A customer's email address, for sending them order emails; undefined if the account is gone. */
+export const customerEmailOf = async (exec: Executor, id: string): Promise<string | undefined> =>
+  (await findCustomer(exec, id))?.email;

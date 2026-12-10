@@ -1,5 +1,6 @@
 import { quote } from '../checkout';
 import { normaliseNigerianPhone, type Customer } from '../identity';
+import { queueCustomerOrderEmail, queuePaymentAlert } from '../notifications';
 import { AppError } from '../../shared/errors';
 import type { Clock } from '../../shared/time';
 import { withTx, type Executor, type Tx } from '../../shared/tx';
@@ -221,7 +222,8 @@ export const transition = async (
   const moved = await moveOrderStatus(tx, orderId, from, to as StampedStatus, reason);
   if (!moved) throw new AppError('INVALID_STATE_TRANSITION');
   // Paid: the order reaches the kitchen and gets the number they will call out.
-  if (to === 'received') await assignDailyNumber(tx, orderId);
+  const callNumber = to === 'received' ? await assignDailyNumber(tx, orderId) : order.dailyNumber;
+  await queueMessagesFor(tx, order, from, to, callNumber);
 
   await insertOrderEvent(tx, {
     orderId,
@@ -234,6 +236,50 @@ export const transition = async (
   });
   await bumpOrderFeed(tx);
   return { from, to };
+};
+
+/** Statuses an order has only after it was paid. */
+const PAID_STATUSES: readonly OrderStatus[] = [
+  'received',
+  'preparing',
+  'ready',
+  'out_for_delivery',
+];
+
+/**
+ * The emails a move causes, queued in the move's transaction: the customer hears when the order is
+ * confirmed, ready for pickup or out for delivery (web orders only; walk-ins are at the counter),
+ * and support hears when a paid order is rejected or cancelled, so the money is refunded.
+ */
+const queueMessagesFor = async (
+  tx: Tx,
+  order: OrderRow,
+  from: OrderStatus,
+  to: OrderStatus,
+  callNumber: number | null,
+) => {
+  const about = { id: order.id, code: order.code, callNumber };
+  if (order.userId) {
+    const kind =
+      to === 'received'
+        ? 'order_confirmed'
+        : to === 'ready' && order.fulfilmentType === 'pickup'
+          ? 'order_ready_for_pickup'
+          : to === 'out_for_delivery'
+            ? 'order_out_for_delivery'
+            : null;
+    if (kind) await queueCustomerOrderEmail(tx, kind, { ...about, userId: order.userId });
+  }
+  if ((to === 'rejected' || to === 'cancelled') && PAID_STATUSES.includes(from)) {
+    await queuePaymentAlert(tx, {
+      key: `order:${order.id}`,
+      reason: to === 'rejected' ? 'REJECTED_AFTER_PAYMENT' : 'CANCELLED_AFTER_PAYMENT',
+      orderCode: order.code,
+      orderId: order.id,
+      amountKobo: order.totalKobo,
+      reference: null,
+    });
+  }
 };
 
 const orderView = async (db: Executor, row: OrderRow): Promise<OrderView> => {
