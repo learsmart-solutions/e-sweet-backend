@@ -522,6 +522,102 @@
         },
         "additionalProperties": false
       },
+      "DailyReport": {
+        "type": "object",
+        "properties": {
+          "date": { "type": "string" },
+          "orders": {
+            "type": "integer",
+            "description": "Orders paid that day (Lagos time) and kept: orders later rejected or cancelled are only in refunds."
+          },
+          "revenueKobo": {
+            "type": "integer",
+            "description": "The kept orders’ totals: subtotal + pack fees + delivery fees − discounts."
+          },
+          "subtotalKobo": {
+            "type": "integer",
+            "description": "Food and drink sales of the kept orders."
+          },
+          "packFeeKobo": {
+            "type": "integer",
+            "description": "Pack fees of the kept orders."
+          },
+          "deliveryFeeKobo": {
+            "type": "integer",
+            "description": "Delivery fees of the kept orders."
+          },
+          "discountKobo": {
+            "type": "integer",
+            "description": "Discounts given on the kept orders."
+          },
+          "refunds": {
+            "type": "object",
+            "properties": {
+              "count": { "type": "integer" },
+              "totalKobo": { "type": "integer" }
+            },
+            "required": ["count", "totalKobo"],
+            "description": "Paid orders later rejected or cancelled (their order totals). Paystack payments flagged for support (paid after expiry or after the order closed) go to support by email and are not counted here."
+          },
+          "byFulfilment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fulfilmentType": { "type": "string" },
+                "count": { "type": "integer" },
+                "revenueKobo": { "type": "integer" }
+              },
+              "required": ["fulfilmentType", "count", "revenueKobo"]
+            },
+            "description": "Kept orders; largest revenue first, ties by name."
+          },
+          "bySource": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": { "type": "string" },
+                "count": { "type": "integer" },
+                "revenueKobo": { "type": "integer" }
+              },
+              "required": ["source", "count", "revenueKobo"]
+            },
+            "description": "Kept orders; largest revenue first, ties by name."
+          },
+          "byPaymentChannel": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": { "type": "string" },
+                "channel": { "type": "string" },
+                "count": { "type": "integer" },
+                "revenueKobo": { "type": "integer" },
+                "receivedKobo": {
+                  "type": "integer",
+                  "description": "Money that arrived on this channel, refunded orders and overpayments included. For manual (counter) payments it adds up to /counter/totals for the day."
+                }
+              },
+              "required": ["provider", "channel", "count", "revenueKobo", "receivedKobo"]
+            },
+            "description": "count and revenueKobo cover kept orders; largest revenue first, ties by name."
+          }
+        },
+        "required": [
+          "date",
+          "orders",
+          "revenueKobo",
+          "subtotalKobo",
+          "packFeeKobo",
+          "deliveryFeeKobo",
+          "discountKobo",
+          "refunds",
+          "byFulfilment",
+          "bySource",
+          "byPaymentChannel"
+        ]
+      },
       "CodeSent": {
         "type": "object",
         "properties": {
@@ -2170,6 +2266,62 @@
           },
           "422": {
             "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/reports/daily": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "The owner’s totals for one Lagos day: orders, revenue and refunds",
+        "description": "Orders count on the day they were paid. Orders rejected or cancelled after payment are counted only under refunds, not in orders, revenue or the breakdowns. Payments flagged for support (paid after expiry or after the order closed) are emailed to support and not counted.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "A Lagos calendar day.",
+              "example": "2026-12-11"
+            },
+            "required": true,
+            "description": "A Lagos calendar day.",
+            "name": "date",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The day’s totals.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DailyReport" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field date).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
