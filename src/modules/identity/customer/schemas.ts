@@ -56,6 +56,19 @@ export const MePatchBody = z
   .refine((body) => Object.keys(body).length > 0, 'Send at least one field.')
   .openapi('MePatch');
 
+export const START_STEPS = ['create_password', 'enter_password', 'use_google'] as const;
+export type StartStep = (typeof START_STEPS)[number];
+
+export const StartSchema = z
+  .object({
+    next: z.enum(START_STEPS).openapi({
+      description:
+        'create_password: no account, or one whose email was never verified (sign-up replaces ' +
+        'it). enter_password: a verified account with a password. use_google: Google only.',
+    }),
+  })
+  .openapi('AuthStart');
+
 export const CodeSentSchema = z
   .object({
     status: z.enum(['verification_required', 'code_sent']),

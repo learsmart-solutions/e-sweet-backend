@@ -53,7 +53,8 @@ export type AttentionReason =
   | 'AMOUNT_MISMATCH'
   | 'CURRENCY_MISMATCH'
   | 'REJECTED_AFTER_PAYMENT'
-  | 'CANCELLED_AFTER_PAYMENT';
+  | 'CANCELLED_AFTER_PAYMENT'
+  | 'DELIVERY_FAILED_AFTER_PAYMENT';
 
 /**
  * Queues an alert to the business (support) about money that needs attention. No customer details:
@@ -70,6 +71,8 @@ export const queuePaymentAlert = async (
     reference: string | null;
     /** Set for an order rejected or cancelled after payment: its payment is looked up when sending. */
     orderId?: string;
+    /** The staff's reason for a reject, cancel or failed delivery. Only ever sent to support. */
+    note?: string;
   },
 ): Promise<void> => {
   await insertMessage(exec, {
@@ -79,6 +82,7 @@ export const queuePaymentAlert = async (
     payload: {
       orderCode: alert.orderCode,
       ...(alert.orderId && { orderId: alert.orderId }),
+      ...(alert.note && { note: alert.note }),
       amountKobo: alert.amountKobo,
       reference: alert.reference,
       reason: alert.reason,
@@ -96,6 +100,7 @@ const ALERT_TEXT: Record<AttentionReason, string> = {
   CURRENCY_MISMATCH: 'Paystack reports a currency other than naira. The order was not paid.',
   REJECTED_AFTER_PAYMENT: 'The kitchen rejected this order after it was paid.',
   CANCELLED_AFTER_PAYMENT: 'This order was cancelled after it was paid.',
+  DELIVERY_FAILED_AFTER_PAYMENT: 'This paid order could not be delivered and was cancelled.',
 };
 
 const CHANNEL_NAMES: Record<string, string> = {
@@ -138,6 +143,7 @@ export const compose = (
       const amount = num(payload.amountKobo);
       const reference = str(payload.reference);
       const paid = num(payload.paidKobo);
+      const note = str(payload.note);
       const naira = (value: number | null) =>
         value === null ? 'unknown' : formatNaira(kobo(value));
       const how =
@@ -153,7 +159,9 @@ export const compose = (
             ? `Amount: ${naira(amount)}\n`
             : `Order total: ${naira(amount)}\nPaid: ${naira(paid)} ${how}\n`) +
           (reference ? `Reference: ${reference}\n` : '') +
-          `Reason: ${reason}\n\n` +
+          `Reason: ${reason}\n` +
+          (note ? `Staff note: ${note}\n` : '') +
+          '\n' +
           'If the customer paid, refund them from the Paystack dashboard (or at the counter for a ' +
           'counter order).',
       };

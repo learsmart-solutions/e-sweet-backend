@@ -53,4 +53,22 @@ describe('compose', () => {
     expect(paystack.text).toContain('Paid: ₦7,300 by Paystack (card)');
     expect(paystack.text).toContain('Reference: ESP-abc');
   });
+
+  it("says a delivery failed, with the staff's note", () => {
+    const failed = compose('payment_needs_attention', {
+      orderCode: 'ES-3',
+      amountKobo: 730000,
+      reason: 'DELIVERY_FAILED_AFTER_PAYMENT',
+      note: 'Customer unreachable',
+    });
+    expect(failed.text).toContain('could not be delivered');
+    expect(failed.text).toContain('Staff note: Customer unreachable');
+
+    const noNote = compose('payment_needs_attention', {
+      orderCode: 'ES-4',
+      amountKobo: 730000,
+      reason: 'PAID_AFTER_EXPIRY',
+    });
+    expect(noNote.text).not.toContain('Staff note');
+  });
 });

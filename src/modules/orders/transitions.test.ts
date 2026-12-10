@@ -28,6 +28,7 @@ const ALLOWED: Record<FulfilmentType, [OrderStatus, OrderStatus][]> = {
     ['ready', 'out_for_delivery'],
     ['ready', 'cancelled'],
     ['out_for_delivery', 'completed'],
+    ['out_for_delivery', 'cancelled'],
   ],
 };
 

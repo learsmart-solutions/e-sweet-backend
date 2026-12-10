@@ -714,6 +714,17 @@
         "required": ["email", "code"],
         "additionalProperties": false
       },
+      "AuthStart": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "type": "string",
+            "enum": ["create_password", "enter_password", "use_google"],
+            "description": "create_password: no account, or one whose email was never verified (sign-up replaces it). enter_password: a verified account with a password. use_google: Google only."
+          }
+        },
+        "required": ["next"]
+      },
       "EmailOnlyRequest": {
         "type": "object",
         "properties": { "email": { "type": "string" } },
@@ -1068,6 +1079,103 @@
         "required": ["items"]
       },
       "CancelOrderRequest": {
+        "type": "object",
+        "properties": {
+          "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
+        },
+        "required": ["reason"]
+      },
+      "KitchenBoard": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "Send it back as `since` on the next poll."
+          },
+          "orders": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/BoardOrder" },
+            "description": "Paid orders not yet finished (received, preparing, ready, out for delivery), the longest-paid first; at most 100."
+          }
+        },
+        "required": ["version", "orders"]
+      },
+      "BoardOrder": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "callNumber": {
+            "type": ["integer", "null"],
+            "description": "The number called out when it is ready (1, 2, 3… each Lagos day).",
+            "example": 19
+          },
+          "status": { "$ref": "#/components/schemas/OrderStatus" },
+          "source": { "type": "string", "enum": ["web", "walk_in_counter"] },
+          "fulfilmentType": {
+            "type": "string",
+            "enum": ["pickup", "delivery"],
+            "description": "Pickup at the kitchen, or delivery by our riders."
+          },
+          "receivedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it was paid."
+          },
+          "acceptedAt": { "type": ["string", "null"], "format": "date-time" },
+          "readyAt": { "type": ["string", "null"], "format": "date-time" },
+          "outForDeliveryAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "customerName": { "type": ["string", "null"] },
+          "phone": {
+            "type": ["string", "null"],
+            "description": "Dispatcher and admin only."
+          },
+          "address": {
+            "allOf": [
+              { "$ref": "#/components/schemas/DeliveryAddress" },
+              {
+                "type": ["object", "null"],
+                "properties": { "directions": { "type": ["string", "null"] } },
+                "required": ["directions"]
+              }
+            ],
+            "description": "Delivery orders, for dispatcher and admin only."
+          },
+          "kitchenNote": { "type": ["string", "null"] },
+          "packCount": { "type": "integer" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "quantity": { "type": "integer" }
+              },
+              "required": ["name", "quantity"]
+            }
+          }
+        },
+        "required": [
+          "code",
+          "callNumber",
+          "status",
+          "source",
+          "fulfilmentType",
+          "receivedAt",
+          "acceptedAt",
+          "readyAt",
+          "outForDeliveryAt",
+          "customerName",
+          "phone",
+          "address",
+          "kitchenNote",
+          "packCount",
+          "items"
+        ]
+      },
+      "MoveReasonRequest": {
         "type": "object",
         "properties": {
           "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
@@ -2440,6 +2548,55 @@
         }
       }
     },
+    "/api/auth/start": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Email-first sign-in: which screen comes next for this email",
+        "description": "Call it when the customer taps Continue after typing their email. create_password: show sign-up; enter_password: show login; use_google: show the Google button. The other routes still answer EMAIL_TAKEN, USE_GOOGLE and EMAIL_NOT_VERIFIED if the account changed in between.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmailOnlyRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The next step.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthStart" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/resend-code": {
       "post": {
         "tags": ["Customer sign-in"],
@@ -3244,6 +3401,561 @@
           },
           "422": {
             "description": "VALIDATION_ERROR (field reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders": {
+      "get": {
+        "tags": ["Kitchen"],
+        "summary": "The staff board: paid orders still in progress",
+        "description": "Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. Any staff role. Phone and address are filled in for dispatcher and admin only.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "description": "The version from the last answer. Unchanged since then: 304 with no body.",
+              "example": 42
+            },
+            "required": false,
+            "description": "The version from the last answer. Unchanged since then: 304 with no body.",
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The board.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/KitchenBoard" }
+              }
+            }
+          },
+          "304": { "description": "Nothing has changed since `since`." },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field since).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/accept": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Accept a paid order and start preparing it (received → preparing)",
+        "description": "Roles: counter, kitchen, admin.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/ready": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Mark an order ready (preparing → ready)",
+        "description": "Roles: kitchen, admin.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/out-for-delivery": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Send a delivery order out (ready → out_for_delivery)",
+        "description": "Roles: dispatcher, admin.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/delivered": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Mark a delivery order delivered (out_for_delivery → completed)",
+        "description": "Roles: dispatcher, admin.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/collected": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Hand over a pickup order (ready → completed)",
+        "description": "Roles: counter, admin.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/reject": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Reject a paid order, with a reason (received → rejected)",
+        "description": "Roles: counter, kitchen, admin. A paid web order that is rejected must be refunded in the Paystack dashboard.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MoveReasonRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/delivery-failed": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "A delivery that could not be made, with a reason (out_for_delivery → cancelled)",
+        "description": "Roles: dispatcher, admin. For delivery orders only. The order leaves the board; a paid order must be refunded in the Paystack dashboard.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MoveReasonRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
