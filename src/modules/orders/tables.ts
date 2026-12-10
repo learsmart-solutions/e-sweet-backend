@@ -71,8 +71,11 @@ export const orders = pgTable(
     totalKobo: bigint('total_kobo', { mode: 'number' }).notNull(),
     /** References coupons once promotions exist (after launch). */
     couponId: uuid('coupon_id'),
-    /** After launch (rider app). */
-    assignedRiderId: uuid('assigned_rider_id'),
+    /**
+     * The driver who picked the delivery up (out_for_delivery), set in the same update as that
+     * move. The column keeps its first name; references staff_users (migration 0008).
+     */
+    assignedDriverId: uuid('assigned_rider_id'),
     closeReason: text('close_reason'),
     /** The Lagos day the order reached the kitchen, and its number that day (1, 2, 3…): called out. */
     kitchenDay: date('kitchen_day', { mode: 'string' }),

@@ -57,7 +57,9 @@ const boardRoute = createRoute({
   summary: 'The staff board: paid orders still in progress',
   description:
     'Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. ' +
-    'Any staff role. Phone and address are filled in for driver and admin only.',
+    'Any staff role. Contact details by role: admin sees the phone and (on delivery orders) the ' +
+    'address; the attendant the phone; a driver both, only on deliveries they picked up; the chef ' +
+    'neither. A driver does not see other drivers’ deliveries once they have left.',
   security: staffAuth,
   middleware: [noStore(), requireStaff()] as const,
   request: { query: BoardQuery },
@@ -127,7 +129,7 @@ export const kitchenRoutes = () => {
   const routes = createRouter();
 
   routes.openapi(boardRoute, async (c) => {
-    const board = await getBoard(await c.var.getDb(), staffOf(c).role, c.req.valid('query').since);
+    const board = await getBoard(await c.var.getDb(), staffOf(c), c.req.valid('query').since);
     if (!board) return c.body(null, 304);
     return c.json(board, 200);
   });

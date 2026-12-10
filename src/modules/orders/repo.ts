@@ -105,6 +105,7 @@ export const moveOrderStatus = async (
   from: OrderStatus,
   to: StampedStatus,
   closeReason: string | null,
+  assignDriverId: string | null = null,
 ): Promise<boolean> =>
   (
     await tx
@@ -113,6 +114,7 @@ export const moveOrderStatus = async (
         status: to,
         [STAMP[to]]: sql`now()`,
         ...(closeReason === null ? {} : { closeReason }),
+        ...(assignDriverId === null ? {} : { assignedDriverId: assignDriverId }),
         updatedAt: sql`now()`,
       })
       .where(and(eq(orders.id, id), eq(orders.status, from)))

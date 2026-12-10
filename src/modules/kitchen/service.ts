@@ -1,4 +1,4 @@
-import type { Staff, StaffRole } from '../identity';
+import type { Staff } from '../identity';
 import {
   boardEntryByCode,
   boardVersion,
@@ -34,13 +34,34 @@ export const BOARD_ACTIONS = {
 >;
 export type BoardAction = keyof typeof BOARD_ACTIONS;
 
-/** Roles that deliver, and so see the customer's phone and address. */
-const SEES_CONTACT: ReadonlySet<StaffRole> = new Set(['driver', 'admin']);
+/**
+ * What contact details this staff member sees on an order (docs: driver assignment, 10 Dec):
+ * admin everything; the attendant the phone, for pickup no-shows; a driver both, but only on a
+ * delivery they picked up; the chef neither. Pickup orders never carry an address.
+ */
+const contactFor = (entry: BoardEntry, viewer: Staff) => {
+  const own = viewer.role === 'driver' && entry.assignedDriverId === viewer.id;
+  return {
+    phone:
+      viewer.role === 'admin' || viewer.role === 'attendant' || own ? entry.customerPhone : null,
+    address: viewer.role === 'admin' || own ? entry.address : null,
+  };
+};
+
+/** A driver doesn't see another driver's delivery once it has left. */
+const visibleTo = (entry: BoardEntry, viewer: Staff) =>
+  viewer.role !== 'driver' ||
+  entry.status !== 'out_for_delivery' ||
+  entry.assignedDriverId === null ||
+  entry.assignedDriverId === viewer.id;
+
+/** Moves only the driver holding the delivery (or a non-driver role allowed the move) may make. */
+const OWNER_ONLY: ReadonlySet<BoardAction> = new Set(['delivered', 'delivery-failed']);
 
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 
-const toBoardOrder = (entry: BoardEntry, viewer: StaffRole): BoardOrder => {
-  const contact = SEES_CONTACT.has(viewer);
+const toBoardOrder = (entry: BoardEntry, viewer: Staff): BoardOrder => {
+  const contact = contactFor(entry, viewer);
   return {
     code: entry.code,
     callNumber: entry.callNumber,
@@ -52,8 +73,8 @@ const toBoardOrder = (entry: BoardEntry, viewer: StaffRole): BoardOrder => {
     readyAt: iso(entry.readyAt),
     outForDeliveryAt: iso(entry.outForDeliveryAt),
     customerName: entry.customerName,
-    phone: contact ? entry.customerPhone : null,
-    address: contact ? entry.address : null,
+    phone: contact.phone,
+    address: contact.address,
     kitchenNote: entry.kitchenNote,
     packCount: entry.packCount,
     items: entry.items,
@@ -67,13 +88,18 @@ const toBoardOrder = (entry: BoardEntry, viewer: StaffRole): BoardOrder => {
  */
 export const getBoard = async (
   db: Executor,
-  viewer: StaffRole,
+  viewer: Staff,
   since: number | undefined,
 ): Promise<Board | null> => {
   const version = await boardVersion(db);
   if (since === version) return null;
   const entries = await listBoard(db);
-  return { version, orders: entries.map((entry) => toBoardOrder(entry, viewer)) };
+  return {
+    version,
+    orders: entries
+      .filter((entry) => visibleTo(entry, viewer))
+      .map((entry) => toBoardOrder(entry, viewer)),
+  };
 };
 
 /**
@@ -90,16 +116,23 @@ export const moveOrder = async (
   reason?: string,
 ): Promise<BoardOrder> => {
   const { from, to } = BOARD_ACTIONS[action];
+  if (staff.role === 'driver' && OWNER_ONLY.has(action)) {
+    // Nobody else ever takes a delivery over once it has left, so this read can't go stale.
+    const before = await boardEntryByCode(db, code);
+    if (before?.assignedDriverId && before.assignedDriverId !== staff.id) {
+      throw new AppError('FORBIDDEN', { message: 'This delivery is with another driver.' });
+    }
+  }
   await withTx(db, (tx) =>
     transitionByCode(
       tx,
       code,
       to,
       { kind: 'staff', staffId: staff.id, role: staff.role },
-      { from, reason },
+      { from, reason, ...(action === 'out-for-delivery' && { assignDriver: staff.id }) },
     ),
   );
   const entry = await boardEntryByCode(db, code);
   if (!entry) throw new AppError('NOT_FOUND');
-  return toBoardOrder(entry, staff.role);
+  return toBoardOrder(entry, staff);
 };
