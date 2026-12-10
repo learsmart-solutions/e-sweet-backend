@@ -61,4 +61,12 @@ Status: for Heritage's review, 5 Dec 2026.
 | 409 | `EMAIL_TAKEN`, `USE_GOOGLE`, `PHONE_TAKEN`, `REFERRAL_CODE_LOCKED` |
 | 422 | `INVALID_PHONE`, `REFERRAL_CODE_INVALID` (with `field: "referralCode"`: a bad value in a form field) |
 
+**Staff, ordering and payment statuses:**
+
+| Status | Codes |
+| --- | --- |
+| 400 | `INVITE_INVALID` |
+| 409 | `STORE_CLOSED`, `ITEM_UNAVAILABLE` (with `field: "items.<i>.menuItemId"`), `ORDER_NOT_PAYABLE`, `PAYMENT_IN_PROGRESS` |
+| 422 | `AMOUNT_BELOW_TOTAL`, `AMOUNT_ABOVE_TOTAL`; a bag whose total would pass ₦100,000,000 is `VALIDATION_ERROR` with `field: "items"` |
+
 **`USE_GOOGLE` is 409.** The handoff gave 401, but the password isn't wrong; the account just signs in another way, which conflicts with the account's state. The frontend keys on `code`, never on the status.

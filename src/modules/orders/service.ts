@@ -17,6 +17,7 @@ import {
   findOrder,
   findOrderByCode,
   insertOrder,
+  lockOrder,
   insertOrderEvent,
   insertOrderItems,
   listBoardRows,
@@ -213,7 +214,9 @@ export const transition = async (
   actor: OrderActor,
   options: { reason?: string; from?: OrderStatus } = {},
 ): Promise<{ from: OrderStatus; to: OrderStatus }> => {
-  const reason = options.reason?.trim() || null;
+  // Only a cancel or reject keeps a reason: on any other move it would land in close_reason of an
+  // order that is still open.
+  const reason = needsReason(to) ? options.reason?.trim() || null : null;
   if (needsReason(to) && reason === null) {
     throw new AppError('VALIDATION_ERROR', { field: 'reason', message: 'Give a reason.' });
   }
@@ -462,7 +465,7 @@ export const boardEntryByCode = async (
 /** How long a retry with the same Idempotency-Key returns the same order. */
 export const IDEMPOTENCY_KEY_HOURS = 24;
 
-/** Daily job: forgets keys past their 24 hours. Safe to run twice. */
+/** Daily job: forgets keys older than 24 hours (so a key lives 24 to 48 hours). Safe to run twice. */
 export const cleanUpIdempotencyKeys = (db: Executor): Promise<number> =>
   deleteKeysOlderThan(db, IDEMPOTENCY_KEY_HOURS);
 
@@ -497,6 +500,19 @@ export const findOrderForPayment = async (
   orderId: string,
 ): Promise<PayableOrder | undefined> => {
   const row = await findOrder(db, orderId);
+  return row && payable(row);
+};
+
+/**
+ * The order, with its row locked until the caller's transaction ends. Every payment transaction
+ * that touches an order takes this first, before any payment row, so checkout, settling and expiry
+ * queue on the order instead of deadlocking on each other.
+ */
+export const lockOrderForPayment = async (
+  tx: Tx,
+  orderId: string,
+): Promise<PayableOrder | undefined> => {
+  const row = await lockOrder(tx, orderId);
   return row && payable(row);
 };
 

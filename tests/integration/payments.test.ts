@@ -679,3 +679,143 @@ describe('expireUnpaidOrders (cron)', () => {
     expect(await movesTo(code, 'expired')).toBe(1);
   });
 });
+
+// --- Checkout and expiry at the same moment ------------------------------------------------------
+
+describe('checkout and expiry racing at the 30-minute mark', () => {
+  // A second session that holds the order's row lock, and a third that watches for waiters
+  // (pg_stat_activity is frozen inside a transaction, so the watcher stays outside one).
+  let holder: Connection;
+  let watcher: Connection;
+  beforeAll(async () => {
+    holder = await connect();
+    watcher = await connect();
+  });
+  afterAll(async () => {
+    await holder?.end();
+    await watcher?.end();
+  });
+
+  /** Resolves once another session is waiting on a row lock. */
+  const someoneWaitsOnALock = async () => {
+    for (let tries = 0; tries < 300; tries++) {
+      const waiting = await watcher.client.query(
+        `select 1 from pg_stat_activity
+         where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      if (waiting.rowCount) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('Nothing waited on the lock.');
+  };
+
+  it('does not expire an order whose checkout is saved while the sweeper is expiring it', async () => {
+    const { code } = await customerWithOrder();
+    await ageOrder(code, 31);
+
+    // The customer's checkout transaction: it has the order and is saving the attempt.
+    await holder.client.query('begin');
+    await holder.client.query('select id from orders where code = $1 for update', [code]);
+    await holder.client.query(
+      `insert into payments (order_id, provider, reference, status, amount_kobo, checkout_url)
+       select id, 'paystack', 'ESP-racing-checkout', 'pending', total_kobo, 'https://checkout.paystack.test/x'
+       from orders where code = $1`,
+      [code],
+    );
+    // The sweeper found no checkout (the insert isn't committed) and goes on to expire the order.
+    const sweep = expireUnpaidOrders(conn.db, paystack);
+    await someoneWaitsOnALock();
+    await holder.client.query('commit');
+
+    expect(await sweep).toBe(0);
+    expect(await orderStatus(code)).toBe('awaiting_payment');
+    expect(await paymentsOf(code)).toMatchObject([
+      { reference: 'ESP-racing-checkout', status: 'pending' },
+    ]);
+    // The next run counts the 30 minutes from that checkout.
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(0);
+  });
+
+  it('refuses a checkout once the sweeper has expired the order underneath it', async () => {
+    const { cookie, code } = await customerWithOrder();
+
+    // The sweeper's expiry transaction has the order.
+    await holder.client.query('begin');
+    await holder.client.query('select id from orders where code = $1 for update', [code]);
+    // The customer read the order as awaiting payment and goes on to save an attempt.
+    const res = pay(cookie, code);
+    await someoneWaitsOnALock();
+    await holder.client.query(
+      `update orders set status = 'expired', expired_at = now() where code = $1`,
+      [code],
+    );
+    await holder.client.query('commit');
+
+    const answer = await res;
+    expect(answer.status).toBe(409);
+    expect((await errorOf(answer)).code).toBe('ORDER_NOT_PAYABLE');
+    expect(await paymentsOf(code)).toEqual([]);
+    expect(paystack.initialized).toHaveLength(0);
+  });
+
+  it('does not expire an order whose crashed attempt the customer replaces while the sweeper asks Paystack', async () => {
+    const { cookie, code } = await customerWithOrder();
+    await ageOrder(code, 40);
+    // Saved 40 minutes ago, then the Worker died before Initialize answered: no checkout URL.
+    await conn.client.query(
+      `insert into payments (order_id, provider, reference, status, amount_kobo, created_at)
+       select id, 'paystack', 'ESP-crashed-attempt', 'pending', total_kobo, now() - interval '40 minutes'
+       from orders where code = $1`,
+      [code],
+    );
+    // While the sweeper waits on Verify for the crashed attempt, the customer taps Pay again.
+    let fresh: PayBody | undefined;
+    paystack.beforeVerifyAnswers = async () => {
+      const res = await pay(cookie, code);
+      expect(res.status).toBe(200);
+      fresh = (await res.json()) as PayBody;
+    };
+
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(0);
+    expect(fresh).toBeDefined();
+    expect(await orderStatus(code)).toBe('awaiting_payment');
+    const rows = await paymentsOf(code);
+    expect(rows.find((r) => r.reference === 'ESP-crashed-attempt')!.status).toBe('abandoned');
+    expect(rows.find((r) => r.reference === fresh!.reference)!.status).toBe('pending');
+
+    // Unpaid 30 minutes after the new checkout, the order expires and the attempt is closed.
+    paystack.answer(fresh!.reference, 'abandoned');
+    await ageCheckout(code, 31);
+    expect(await expireUnpaidOrders(conn.db, paystack)).toBe(1);
+    expect(await orderStatus(code)).toBe('expired');
+    expect((await paymentsOf(code)).filter((r) => r.status === 'pending')).toEqual([]);
+  });
+
+  it('records a payment settled while the sweeper is expiring its order, without a deadlock', async () => {
+    const { cookie, code } = await customerWithOrder();
+    const reference = await startCheckout(cookie, code);
+    paystack.pay(reference);
+
+    // The sweeper's expiry transaction has the order (it takes the order before the attempt)...
+    await holder.client.query('begin');
+    await holder.client.query('select id from orders where code = $1 for update', [code]);
+    // ...when the webhook arrives and settles the same attempt.
+    const res = webhook(chargeSuccessBody(reference, DELIVERY_TOTAL));
+    await someoneWaitsOnALock();
+    // Had the webhook taken the attempt first, these two would now wait on each other.
+    await holder.client.query(`update payments set status = 'abandoned' where reference = $1`, [
+      reference,
+    ]);
+    await holder.client.query(
+      `update orders set status = 'expired', expired_at = now() where code = $1`,
+      [code],
+    );
+    await holder.client.query('commit');
+
+    expect((await res).status).toBe(200);
+    // The money is recorded and flagged for a refund, as for any payment after expiry.
+    expect(await orderStatus(code)).toBe('expired');
+    expect(await paymentsOf(code)).toMatchObject([{ reference, status: 'succeeded' }]);
+    expect(await eventFor(reference)).toMatchObject({ last_error_code: 'PAID_AFTER_EXPIRY' });
+  });
+});

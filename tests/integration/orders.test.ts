@@ -528,6 +528,18 @@ describe('orders.transition', () => {
     expect(await stateOf(id)).toMatchObject({ status: 'rejected', close_reason: 'Out of gas' });
   });
 
+  it('keeps a reason given on a move that does not close the order out of close_reason', async () => {
+    const id = await placedOrderId();
+    await move(id, 'received', SYSTEM, 'Paid by transfer');
+    await move(id, 'preparing', SYSTEM, 'Started early');
+    expect(await stateOf(id)).toMatchObject({ status: 'preparing', close_reason: null });
+    const reasons = await conn.client.query(
+      'select reason from order_events where order_id = $1 and reason is not null',
+      [id],
+    );
+    expect(reasons.rows).toEqual([]);
+  });
+
   it('moves an order once when two staff tap at the same moment', async () => {
     const id = await placedOrderId();
     await move(id, 'received');

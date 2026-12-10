@@ -34,12 +34,32 @@ const closedMessage = (store: PricingStore) =>
 /**
  * Prices a bag from the server's own menu and settings. Throws STORE_CLOSED when the store is
  * paused or outside its hours, and ITEM_UNAVAILABLE (field items.<i>.menuItemId) for an item that
- * is unknown, archived, in an archived category, or sold out today in Lagos.
+ * is unknown, archived, in an archived category, or sold out today in Lagos. VALIDATION_ERROR
+ * (field items) when the total would pass MAX_KOBO.
  *
  * Packs: one per portion of an item that needs a pack (two jollof = two packs); drinks, and sides
  * that share the main dish's pack, are set to need none. Discount is 0 until coupons exist.
  */
 export const priceCart = (
+  input: QuoteInput,
+  facts: { items: readonly PricingItem[]; store: PricingStore; today: string },
+): Quote => {
+  try {
+    return priceLines(input, facts);
+  } catch (error) {
+    // Money refuses any amount above MAX_KOBO (₦100M). A bag that large is the customer's to
+    // shrink, not a server fault.
+    if (error instanceof RangeError) {
+      throw new AppError('VALIDATION_ERROR', {
+        field: 'items',
+        message: 'This bag is too large for one order. Remove some items to continue.',
+      });
+    }
+    throw error;
+  }
+};
+
+const priceLines = (
   input: QuoteInput,
   facts: { items: readonly PricingItem[]; store: PricingStore; today: string },
 ): Quote => {

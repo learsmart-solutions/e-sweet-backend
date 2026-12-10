@@ -156,4 +156,17 @@ describe('POST /api/checkout/quote', () => {
       expect((await errorOf(res)).code).toBe('VALIDATION_ERROR');
     }
   });
+
+  it('refuses a bag whose total would pass the largest amount, instead of failing', async () => {
+    // ₦100,000,000 is the most any price may be; two of them pass the largest total we handle.
+    await conn.client.query('update menu_items set price_kobo = 10000000000 where id = $1', [
+      ID.suya,
+    ]);
+    const res = await quote({
+      fulfilmentType: 'pickup',
+      items: [{ menuItemId: ID.suya, quantity: 2 }],
+    });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field: 'items' });
+  });
 });

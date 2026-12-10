@@ -113,6 +113,24 @@ export const closePendingPayment = async (
       .returning({ id: payments.id })
   ).length === 1;
 
+/** Closes every pending Paystack attempt on the order (at most one, by the partial unique index). */
+export const closePendingPaystackPayments = async (
+  tx: Tx,
+  orderId: string,
+  to: Extract<PaymentStatus, 'abandoned' | 'failed'>,
+): Promise<void> => {
+  await tx
+    .update(payments)
+    .set({ status: to, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(payments.orderId, orderId),
+        eq(payments.provider, 'paystack'),
+        eq(payments.status, 'pending'),
+      ),
+    );
+};
+
 /**
  * Records the payment as paid, from Verify's answer. Conditional, so of two processes settling the
  * same reference only one gets true; the other waits for its commit and then matches no row.

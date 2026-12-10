@@ -17,6 +17,7 @@ export {
   listCustomerOrders,
   listUnpaidCounterOrders,
   listUnpaidOrders,
+  lockOrderForPayment,
   transition,
   transitionByCode,
   type BoardEntry,
