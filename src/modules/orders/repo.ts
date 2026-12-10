@@ -82,6 +82,10 @@ export const bumpOrderFeed = async (tx: Tx) => {
 export const findOrder = async (db: Executor, id: string): Promise<OrderRow | undefined> =>
   (await db.select().from(orders).where(eq(orders.id, id)).limit(1))[0];
 
+/** Reads the order and locks its row until the transaction ends (select … for update). */
+export const lockOrder = async (tx: Tx, id: string): Promise<OrderRow | undefined> =>
+  (await tx.select().from(orders).where(eq(orders.id, id)).for('update'))[0];
+
 /** Each status's own timestamp column. */
 const STAMP = {
   received: 'receivedAt',

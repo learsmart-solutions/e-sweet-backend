@@ -7,6 +7,7 @@ import {
   findOrderForPayment,
   getCounterOrder,
   listUnpaidOrders,
+  lockOrderForPayment,
   transition,
   type CounterStaff,
 } from '../orders';
@@ -20,6 +21,7 @@ import { withTx, type Executor } from '../../shared/tx';
 import type { PaystackGateway, VerifiedTransaction } from './gateway';
 import {
   closePendingPayment,
+  closePendingPaystackPayments,
   countEventAttempt,
   counterTotalsBetween,
   findSucceededPayment,
@@ -114,8 +116,9 @@ const settleVerified = async (
   }
   try {
     const outcome = await withTx(db, async (tx): Promise<SettleOutcome> => {
+      // The order before the payment row, like checkout and expiry, so none of them deadlock.
+      const order = await lockOrderForPayment(tx, payment.orderId);
       if (!(await markPaymentSucceeded(tx, payment.id, verified!))) return 'already_paid';
-      const order = await findOrderForPayment(tx, payment.orderId);
       if (order?.status === 'awaiting_payment') {
         await transition(tx, order.id, 'received', { kind: 'system' });
         return 'paid';
@@ -218,7 +221,16 @@ export const startCheckout = async (
   const reference = `ESP-${crypto.randomUUID()}`;
   const payment = await withTx(
     db,
-    (tx) => insertPendingPayment(tx, { orderId: order.id, reference, amountKobo: order.totalKobo }),
+    async (tx) => {
+      // The sweeper may have expired the order since it was read: ask again, holding the order.
+      const now = await lockOrderForPayment(tx, order.id);
+      if (now?.status !== 'awaiting_payment') throw new AppError('ORDER_NOT_PAYABLE');
+      return insertPendingPayment(tx, {
+        orderId: order.id,
+        reference,
+        amountKobo: order.totalKobo,
+      });
+    },
     {
       constraints: {
         payments_one_pending_per_order_key: { code: 'PAYMENT_IN_PROGRESS', field: null },
@@ -374,14 +386,22 @@ export const expireUnpaidOrders = async (db: Db, gateway: PaystackGateway): Prom
   return expired;
 };
 
-/** Abandons the live attempt and expires the order together; false if the order moved first. */
+/**
+ * Expires the order and abandons its pending attempt together. `paymentId` is the attempt the
+ * sweeper checked (none if it found none). False, leaving the order for the next run, if the order
+ * moved first or a checkout was saved after the sweeper looked: that one gets its own 30 minutes.
+ */
 const expire = async (db: Db, orderId: string, paymentId: string | undefined) => {
   try {
-    await withTx(db, async (tx) => {
-      if (paymentId) await closePendingPayment(tx, paymentId, 'abandoned');
+    return await withTx(db, async (tx) => {
+      const order = await lockOrderForPayment(tx, orderId);
+      if (order?.status !== 'awaiting_payment') return false;
+      const live = await findPendingPaystackPayment(tx, orderId, STALE_ATTEMPT_SECONDS);
+      if (live && live.id !== paymentId) return false;
+      await closePendingPaystackPayments(tx, orderId, 'abandoned');
       await transition(tx, orderId, 'expired', { kind: 'system' });
+      return true;
     });
-    return true;
   } catch (error) {
     if (isRace(error)) return false;
     throw error;
@@ -422,6 +442,9 @@ export const confirmManualPayment = async (
   const amountKobo = cash ? order.totalKobo : received;
   try {
     await withTx(db, async (tx) => {
+      // The order before the payment row, like every payment transaction; it may have expired since.
+      const now = await lockOrderForPayment(tx, order.id);
+      if (now?.status !== 'awaiting_payment') throw new AppError('ORDER_NOT_PAYABLE');
       const paymentId = await insertManualPayment(tx, {
         orderId: order.id,
         amountKobo,

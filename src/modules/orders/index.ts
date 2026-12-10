@@ -13,6 +13,7 @@ export {
   listCustomerOrders,
   listUnpaidCounterOrders,
   listUnpaidOrders,
+  lockOrderForPayment,
   transition,
   type CounterStaff,
   type OrderActor,

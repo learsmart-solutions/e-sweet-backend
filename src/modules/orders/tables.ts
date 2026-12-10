@@ -297,7 +297,8 @@ export const IDEMPOTENCY_ENDPOINTS = ['create_web_order', 'create_counter_order'
 
 /**
  * One row per Idempotency-Key, unique per actor: a customer (web orders) or a staff member
- * (counter orders). Kept 24 hours.
+ * (counter orders). Kept at least 24 hours: the daily job deletes keys older than that, so one
+ * can live up to 48.
  */
 export const idempotencyKeys = pgTable(
   'idempotency_keys',

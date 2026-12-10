@@ -20,6 +20,8 @@ export class FakePaystack implements PaystackGateway {
   verifyDown = false;
   /** Runs inside Initialize before it answers: e.g. deliver the webhook first. */
   beforeInitializeAnswers?: (request: InitializeRequest) => Promise<void>;
+  /** Runs inside Verify before it answers, once: e.g. let the customer start a checkout first. */
+  beforeVerifyAnswers?: (reference: string) => Promise<void>;
   private answers = new Map<string, VerifiedTransaction>();
 
   async initialize(request: InitializeRequest): Promise<InitializeResult> {
@@ -43,6 +45,9 @@ export class FakePaystack implements PaystackGateway {
   async verify(reference: string): Promise<VerifiedTransaction | null> {
     this.verified.push(reference);
     if (this.verifyDown) throw new Error('paystack unavailable (test)');
+    const hook = this.beforeVerifyAnswers;
+    this.beforeVerifyAnswers = undefined;
+    await hook?.(reference);
     return this.answers.get(reference) ?? null;
   }
 
