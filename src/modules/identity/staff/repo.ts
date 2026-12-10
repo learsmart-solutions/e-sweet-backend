@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../../shared/tx';
 import {
   staffAccounts,
@@ -7,6 +7,19 @@ import {
   type InvitableRole,
   type StaffRole,
 } from './tables';
+
+/** Names of the given staff members, by id; ids with no staff row are left out. */
+export const findStaffNames = async (
+  exec: Executor,
+  ids: readonly string[],
+): Promise<Map<string, string>> => {
+  if (ids.length === 0) return new Map();
+  const rows = await exec
+    .select({ id: staffUsers.id, name: staffUsers.name })
+    .from(staffUsers)
+    .where(inArray(staffUsers.id, [...ids]));
+  return new Map(rows.map((row) => [row.id, row.name]));
+};
 
 // ---- Sign-in counters (fixed 15-minute windows, timed by the database clock) -----------------
 

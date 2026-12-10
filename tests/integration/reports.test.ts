@@ -103,8 +103,12 @@ const paidWebOrder = async (body: object, paidAt: string, channel = 'card') => {
   return id;
 };
 
-/** A walk-in order, paid at the counter, at the given time. */
-const paidCounterOrder = async (paidAt: string) => {
+/** A walk-in order, paid at the counter, at the given time. Returns its id. */
+const paidCounterOrder = async (
+  paidAt: string,
+  amountReceivedKobo = PICKUP_TOTAL,
+  channel = 'bank_transfer',
+) => {
   const res = await staff.call('POST', '/counter/orders', {
     cookie: counterCookie,
     body: { items: [{ menuItemId: ID.jollof, quantity: 1 }] },
@@ -114,10 +118,18 @@ const paidCounterOrder = async (paidAt: string) => {
   const { code } = (await res.json()) as { code: string };
   const confirmed = await staff.call('POST', `/counter/orders/${code}/confirm-payment`, {
     cookie: counterCookie,
-    body: { channel: 'bank_transfer', amountReceivedKobo: PICKUP_TOTAL },
+    body: { channel, amountReceivedKobo },
   });
   expect(confirmed.status).toBe(200);
-  await conn.client.query('update orders set received_at = $2 where code = $1', [code, paidAt]);
+  const { id } = (
+    await conn.client.query<{ id: string }>(
+      'update orders set received_at = $2 where code = $1 returning id',
+      [code, paidAt],
+    )
+  ).rows[0]!;
+  // Payment and move happen in one transaction, so they share a time.
+  await conn.client.query('update payments set paid_at = $2 where order_id = $1', [id, paidAt]);
+  return id;
 };
 
 const move = (id: string, to: OrderStatus, reason?: string) =>
@@ -125,6 +137,21 @@ const move = (id: string, to: OrderStatus, reason?: string) =>
 
 const report = (date: string, cookie = adminCookie) =>
   staff.call('GET', `/admin/reports/daily?date=${date}`, { cookie });
+
+type Line = { count: number; revenueKobo: number };
+type Report = {
+  orders: number;
+  revenueKobo: number;
+  subtotalKobo: number;
+  packFeeKobo: number;
+  deliveryFeeKobo: number;
+  discountKobo: number;
+  refunds: { count: number; totalKobo: number };
+  byFulfilment: (Line & { fulfilmentType: string })[];
+  bySource: (Line & { source: string })[];
+  byPaymentChannel: (Line & { provider: string; channel: string; receivedKobo: number })[];
+};
+const dayReport = async (date: string) => (await (await report(date)).json()) as Report;
 
 describe('GET /api/admin/reports/daily', () => {
   it('totals the day’s paid orders by fulfilment, source and payment channel', async () => {
@@ -161,11 +188,96 @@ describe('GET /api/admin/reports/daily', () => {
     );
     expect(day.byPaymentChannel).toEqual(
       expect.arrayContaining([
-        { provider: 'paystack', channel: 'card', count: 1, revenueKobo: DELIVERY_TOTAL },
-        { provider: 'paystack', channel: 'bank_transfer', count: 1, revenueKobo: PICKUP_TOTAL },
-        { provider: 'manual', channel: 'bank_transfer', count: 1, revenueKobo: PICKUP_TOTAL },
+        {
+          provider: 'paystack',
+          channel: 'card',
+          count: 1,
+          revenueKobo: DELIVERY_TOTAL,
+          receivedKobo: DELIVERY_TOTAL,
+        },
+        {
+          provider: 'paystack',
+          channel: 'bank_transfer',
+          count: 1,
+          revenueKobo: PICKUP_TOTAL,
+          receivedKobo: PICKUP_TOTAL,
+        },
+        {
+          provider: 'manual',
+          channel: 'bank_transfer',
+          count: 1,
+          revenueKobo: PICKUP_TOTAL,
+          receivedKobo: PICKUP_TOTAL,
+        },
       ]),
     );
+  });
+
+  it('returns every breakdown largest revenue first, ties by name, the same on every load', async () => {
+    await paidWebOrder(pickupBody, '2026-12-07T10:00:00Z', 'card');
+    await paidWebOrder(deliveryBody, '2026-12-07T11:00:00Z', 'card');
+    await paidCounterOrder('2026-12-07T12:00:00Z', PICKUP_TOTAL, 'cash');
+    await paidCounterOrder('2026-12-07T13:00:00Z', PICKUP_TOTAL, 'card');
+
+    const day = await dayReport('2026-12-07');
+    expect(day.byFulfilment.map((l) => l.fulfilmentType)).toEqual(['pickup', 'delivery']);
+    expect(day.bySource.map((l) => l.source)).toEqual(['web', 'walk_in_counter']);
+    expect(day.byPaymentChannel.map((l) => `${l.provider}:${l.channel}`)).toEqual([
+      'paystack:card',
+      'manual:card',
+      'manual:cash',
+    ]);
+    expect(await dayReport('2026-12-07')).toEqual(day);
+  });
+
+  it('splits revenue into food, packs, delivery and discount, adding up to revenue', async () => {
+    await paidWebOrder(deliveryBody, '2026-12-07T10:00:00Z');
+    await paidWebOrder(pickupBody, '2026-12-07T11:00:00Z');
+    const rejected = await paidWebOrder(deliveryBody, '2026-12-07T12:00:00Z');
+    await move(rejected, 'rejected', 'Out of rice');
+
+    const kept = await conn.client.query<Record<string, string>>(
+      `select sum(subtotal_kobo) as sub, sum(pack_fee_kobo) as pack,
+              sum(delivery_fee_kobo) as delivery, sum(discount_kobo) as discount
+       from orders where status not in ('rejected', 'cancelled')`,
+    );
+    const day = await dayReport('2026-12-07');
+    expect(day).toMatchObject({
+      subtotalKobo: Number(kept.rows[0]!.sub),
+      packFeeKobo: Number(kept.rows[0]!.pack),
+      deliveryFeeKobo: Number(kept.rows[0]!.delivery),
+      discountKobo: Number(kept.rows[0]!.discount),
+    });
+    expect(day.deliveryFeeKobo).toBeGreaterThan(0);
+    expect(day.subtotalKobo + day.packFeeKobo + day.deliveryFeeKobo - day.discountKobo).toBe(
+      day.revenueKobo,
+    );
+  });
+
+  it('matches /counter/totals: counter money received, overpaid and refunded orders included', async () => {
+    await paidCounterOrder('2026-12-07T10:00:00Z');
+    // Transferred ₦100 more than the total.
+    await paidCounterOrder('2026-12-07T11:00:00Z', PICKUP_TOTAL + 10000);
+    const cancelled = await paidCounterOrder('2026-12-07T12:00:00Z');
+    await move(cancelled, 'cancelled', 'Customer left');
+
+    const counter = (await (
+      await staff.call('GET', '/counter/totals?date=2026-12-07', { cookie: adminCookie })
+    ).json()) as { totalKobo: number };
+    const day = await dayReport('2026-12-07');
+    const manual = day.byPaymentChannel.filter((l) => l.provider === 'manual');
+    expect(manual.reduce((n, l) => n + l.receivedKobo, 0)).toBe(counter.totalKobo);
+    expect(counter.totalKobo).toBe(3 * PICKUP_TOTAL + 10000);
+    // Revenue is kept sales: the order totals, without the refunded one or the overpayment.
+    expect(manual).toEqual([
+      {
+        provider: 'manual',
+        channel: 'bank_transfer',
+        count: 2,
+        revenueKobo: 2 * PICKUP_TOTAL,
+        receivedKobo: 3 * PICKUP_TOTAL + 10000,
+      },
+    ]);
   });
 
   it('counts orders on the Lagos day they were paid, not the UTC day', async () => {
@@ -178,17 +290,36 @@ describe('GET /api/admin/reports/daily', () => {
     expect([seventh.orders, eighth.orders]).toEqual([1, 1]);
   });
 
-  it('shows paid orders later rejected or cancelled as refunds, not revenue', async () => {
+  it('shows paid orders later rejected or cancelled as refunds, counted in no other line', async () => {
     await paidWebOrder(deliveryBody, '2026-12-07T10:00:00Z');
     const rejected = await paidWebOrder(pickupBody, '2026-12-07T11:00:00Z');
     await move(rejected, 'rejected', 'Out of rice');
+    const cancelled = await paidWebOrder(pickupBody, '2026-12-07T12:00:00Z');
+    await move(cancelled, 'cancelled', 'Customer asked');
 
-    const day = (await (await report('2026-12-07')).json()) as Record<string, unknown>;
+    const day = await dayReport('2026-12-07');
     expect(day).toMatchObject({
-      orders: 2,
+      orders: 1,
       revenueKobo: DELIVERY_TOTAL,
-      refunds: { count: 1, totalKobo: PICKUP_TOTAL },
+      refunds: { count: 2, totalKobo: 2 * PICKUP_TOTAL },
     });
+    expect(day.byFulfilment).toEqual([
+      { fulfilmentType: 'delivery', count: 1, revenueKobo: DELIVERY_TOTAL },
+      { fulfilmentType: 'pickup', count: 0, revenueKobo: 0 },
+    ]);
+    expect(day.bySource).toEqual([{ source: 'web', count: 1, revenueKobo: DELIVERY_TOTAL }]);
+  });
+
+  it('counts an order with two succeeded payments once', async () => {
+    const id = await paidWebOrder(pickupBody, '2026-12-07T10:00:00Z');
+    await conn.client.query(
+      `insert into payments (order_id, provider, reference, status, amount_kobo, channel, paid_at)
+       values ($1, 'paystack', $2, 'succeeded', $3, 'card', '2026-12-07T10:05:00Z')`,
+      [id, `ESP-${randomUUID()}`, PICKUP_TOTAL],
+    );
+    const day = await dayReport('2026-12-07');
+    expect(day).toMatchObject({ orders: 1, revenueKobo: PICKUP_TOTAL });
+    expect(day.byPaymentChannel).toHaveLength(1);
   });
 
   it('answers an empty day with zeros', async () => {
@@ -196,6 +327,10 @@ describe('GET /api/admin/reports/daily', () => {
       date: '2026-12-01',
       orders: 0,
       revenueKobo: 0,
+      subtotalKobo: 0,
+      packFeeKobo: 0,
+      deliveryFeeKobo: 0,
+      discountKobo: 0,
       refunds: { count: 0, totalKobo: 0 },
       byFulfilment: [],
       bySource: [],

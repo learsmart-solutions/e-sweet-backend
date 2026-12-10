@@ -1,6 +1,9 @@
 // Public surface of the orders module. Other modules import only from this file.
 export { orderRoutes } from './routes';
 export {
+  BOARD_LIMIT,
+  boardEntryByCode,
+  boardVersion,
   cancelCounterOrder,
   cleanUpIdempotencyKeys,
   createCounterOrder,
@@ -10,13 +13,29 @@ export {
   getCounterOrder,
   findOrderForPayment,
   getCustomerOrder,
+  listBoard,
   listCustomerOrders,
   listUnpaidCounterOrders,
   listUnpaidOrders,
   transition,
+  transitionByCode,
+  type BoardEntry,
   type CounterStaff,
   type OrderActor,
   type PayableOrder,
 } from './service';
-export { CancelOrderBody, CreateCounterOrderBody, OrderSchema } from './schemas';
-export { ORDER_STATUSES, type FulfilmentType, type OrderStatus } from './tables';
+export {
+  CancelOrderBody,
+  CreateCounterOrderBody,
+  DeliveryAddressSchema,
+  OrderCodeParam,
+  OrderSchema,
+  OrderStatusSchema,
+} from './schemas';
+export {
+  ORDER_SOURCES,
+  ORDER_STATUSES,
+  type FulfilmentType,
+  type OrderSource,
+  type OrderStatus,
+} from './tables';

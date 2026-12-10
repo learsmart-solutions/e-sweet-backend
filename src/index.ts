@@ -12,6 +12,7 @@ import {
   type EmailSender,
   type GoogleIdTokenVerifier,
 } from './modules/identity';
+import { kitchenRoutes } from './modules/kitchen';
 import { orderRoutes } from './modules/orders';
 import { paymentRoutes, type PaystackGateway } from './modules/payments';
 import { adminStoreRoutes, storeRoutes } from './modules/settings';
@@ -48,6 +49,7 @@ export const buildApp = (deps: AppDeps = {}) =>
     );
     api.route('/', checkoutRoutes({ clock: deps.clock }));
     api.route('/', orderRoutes({ clock: deps.clock }));
+    api.route('/', kitchenRoutes());
     api.route(
       '/',
       paymentRoutes({

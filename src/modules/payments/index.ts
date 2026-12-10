@@ -6,4 +6,9 @@ export type {
   VerifiedTransaction,
 } from './gateway';
 export { paymentRoutes } from './routes';
-export { UNPAID_ORDER_MINUTES, expireUnpaidOrders, retryWebhookEvents } from './service';
+export {
+  UNPAID_ORDER_MINUTES,
+  expireUnpaidOrders,
+  retryWebhookEvents,
+  succeededPaymentOf,
+} from './service';

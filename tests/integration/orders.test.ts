@@ -468,6 +468,23 @@ describe('orders.transition', () => {
     expect(await feedVersion()).toBe(before);
   });
 
+  it('refuses when the order is not in the status the caller expected, and changes nothing', async () => {
+    const id = await placedOrderId();
+    await move(id, 'received');
+    const before = await feedVersion();
+    // received → preparing is in the table, but this caller's screen still showed it unpaid.
+    await expect(
+      withTx(conn.db, (tx) =>
+        transition(tx, id, 'preparing', SYSTEM, { from: 'awaiting_payment' }),
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    expect(await stateOf(id)).toMatchObject({ status: 'received', events: 2 });
+    expect(await feedVersion()).toBe(before);
+    expect(
+      await withTx(conn.db, (tx) => transition(tx, id, 'preparing', SYSTEM, { from: 'received' })),
+    ).toEqual({ from: 'received', to: 'preparing' });
+  });
+
   it('cancels an unpaid order (as when its customer deletes their account)', async () => {
     const id = await placedOrderId();
     await move(id, 'cancelled', SYSTEM, 'Account deleted');

@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { appEnvOf, googleClientIdOf, requirePhoneVerifiedOf, type ConfigKey } from './config';
+import {
+  alertConfigOf,
+  appEnvOf,
+  googleClientIdOf,
+  requirePhoneVerifiedOf,
+  type ConfigKey,
+} from './config';
 
 /**
  * Where each key the Worker reads comes from on a deployment. `satisfies` makes a new key in
@@ -17,6 +23,7 @@ const SOURCES = {
   RESEND_API_KEY: 'secret',
   EMAIL_FROM: 'var',
   EMAIL_REPLY_TO: 'var',
+  ALERT_EMAIL: 'var',
   PAYSTACK_SECRET_KEY: 'secret',
 } as const satisfies Record<ConfigKey, 'var' | 'secret' | 'binding'>;
 
@@ -70,6 +77,7 @@ describe('wrangler.jsonc gives every deployed environment what the Worker reads'
       if (!isPlaceholder(from)) expect(from).toContain('@');
       const replyTo = vars.EMAIL_REPLY_TO as string;
       if (!isPlaceholder(replyTo)) expect(replyTo).toContain('@');
+      expect(alertConfigOf(vars).alertEmail).toContain('@');
     });
 
     it.each(keysFrom('secret'))('requires the secret %s', (key) => {

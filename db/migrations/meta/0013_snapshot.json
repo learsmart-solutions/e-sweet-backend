@@ -1744,7 +1744,7 @@
         },
         "payments_manual_chk": {
           "name": "payments_manual_chk",
-          "value": "\"payments\".\"provider\" <> 'manual' or (\"payments\".\"status\" = 'succeeded' and \"payments\".\"confirmed_by_staff_id\" is not null and \"payments\".\"channel\" in ('bank_transfer','card'))"
+          "value": "\"payments\".\"provider\" <> 'manual' or (\"payments\".\"status\" = 'succeeded' and \"payments\".\"confirmed_by_staff_id\" is not null and \"payments\".\"channel\" in ('bank_transfer','card','cash'))"
         },
         "payments_payer_name_len_chk": {
           "name": "payments_payer_name_len_chk",

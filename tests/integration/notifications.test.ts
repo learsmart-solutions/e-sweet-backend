@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../../src';
 import { customerEmailOf } from '../../src/modules/identity';
 import {
+  MAX_ALERT_ATTEMPTS,
   MAX_SEND_ATTEMPTS,
   sendDueNotifications,
   type NotificationSender,
   type OutgoingEmail,
 } from '../../src/modules/notifications';
 import { transition, type OrderStatus } from '../../src/modules/orders';
-import { expireUnpaidOrders } from '../../src/modules/payments';
+import { expireUnpaidOrders, succeededPaymentOf } from '../../src/modules/payments';
 import { fixedClock } from '../../src/shared/time';
 import { withTx } from '../../src/shared/tx';
 import {
@@ -31,6 +33,7 @@ import {
   setStore,
 } from './order-fixtures';
 import { FakePaystack, chargeSuccessBody, signWebhook } from './paystack-fake';
+import { makeAdmin, signedIn, staffClient, type StaffClient } from './staff-app';
 
 /**
  * Order emails and payment alerts: queued in the outbox in the same transaction as the change they
@@ -42,7 +45,10 @@ const SUPPORT = 'support@esweet.test';
 class FakeSender implements NotificationSender {
   sent: OutgoingEmail[] = [];
   failing = false;
+  /** Runs while the email is "on the wire", e.g. to let another run take the row over. */
+  during: (() => Promise<unknown>) | null = null;
   async sendEmail(email: OutgoingEmail): Promise<void> {
+    if (this.during) await this.during();
     if (this.failing) throw new Error('provider down');
     this.sent.push(email);
   }
@@ -55,10 +61,14 @@ let email: FakeEmail;
 let paystack: FakePaystack;
 let client: CustomerClient;
 let sender: FakeSender;
+let staff: StaffClient;
+let adminCookie: string;
 
 beforeAll(async () => {
   conn = await connect();
   conn2 = await connect();
+  staff = staffClient(buildApp({ clock: fixedClock(NOON) }));
+  adminCookie = await signedIn(staff, await makeAdmin(conn.db));
 });
 beforeEach(async () => {
   await resetCustomerTables(conn.client);
@@ -118,8 +128,37 @@ const outbox = async (): Promise<OutboxRow[]> =>
     )
   ).rows;
 
-const send = (on: Connection = conn) =>
-  sendDueNotifications(on.db, sender, { customerEmail: customerEmailOf, supportEmail: SUPPORT });
+const send = (on: Connection = conn, subjectTag = '') =>
+  sendDueNotifications(on.db, sender, {
+    customerEmail: customerEmailOf,
+    alertEmail: SUPPORT,
+    paymentOf: succeededPaymentOf,
+    subjectTag,
+  });
+
+/** A walk-in order entered and paid at the counter (no customer account). */
+const counterOrderPaid = async (channel = 'cash') => {
+  const res = await staff.call('POST', '/counter/orders', {
+    cookie: adminCookie,
+    body: { items: [{ menuItemId: ID.jollof, quantity: 1 }] },
+    headers: { 'Idempotency-Key': randomUUID() },
+  });
+  expect(res.status).toBe(201);
+  const { code, totalKobo } = (await res.json()) as { code: string; totalKobo: number };
+  const paid = await staff.call('POST', `/counter/orders/${code}/confirm-payment`, {
+    cookie: adminCookie,
+    body: { channel, amountReceivedKobo: totalKobo },
+  });
+  expect(paid.status).toBe(200);
+  const { id: orderId } = (
+    await conn.client.query<{ id: string }>('select id from orders where code = $1', [code])
+  ).rows[0]!;
+  return { code, orderId, totalKobo };
+};
+
+const failAll = () => {
+  sender.failing = true;
+};
 
 /** Makes every waiting message due now, as if its retry time had come. */
 const makeDue = () =>
@@ -203,6 +242,7 @@ describe('what gets queued', () => {
       user_id: null,
       payload: {
         orderCode: rejected.code,
+        orderId: rejected.orderId,
         amountKobo: DELIVERY_TOTAL,
         reason: 'REJECTED_AFTER_PAYMENT',
       },
@@ -235,6 +275,50 @@ describe('what gets queued', () => {
       amountKobo: DELIVERY_TOTAL,
       reference,
       reason: 'PAID_AFTER_EXPIRY',
+    });
+  });
+
+  it('sends no customer email for a counter order, and one alert when it is cancelled after payment', async () => {
+    const { code, orderId, totalKobo } = await counterOrderPaid('cash');
+    expect(await outbox()).toEqual([]);
+    await move(orderId, 'cancelled', 'Customer left');
+    await move(orderId, 'cancelled', 'Again').catch(() => undefined);
+
+    const rows = await outbox();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: 'payment_needs_attention',
+      user_id: null,
+      payload: {
+        orderCode: code,
+        orderId,
+        amountKobo: totalKobo,
+        reason: 'CANCELLED_AFTER_PAYMENT',
+      },
+    });
+
+    expect(await send()).toBe(1);
+    const alert = sender.sent[0]!;
+    expect(alert.to).toBe(SUPPORT);
+    expect(alert.text).toContain('at the counter (cash)');
+    expect(alert.text).toMatch(/Reference: MAN-/);
+  });
+
+  it('alerts support once when money arrives for an order already closed', async () => {
+    const { cookie, code, orderId } = await customerWithOrder();
+    const reference = await startCheckout(cookie, code);
+    await move(orderId, 'cancelled', 'Changed my mind');
+    paystack.pay(reference);
+    const body = chargeSuccessBody(reference, DELIVERY_TOTAL);
+    await webhook(body);
+    await webhook(body);
+
+    const alerts = (await outbox()).filter((r) => r.kind === 'payment_needs_attention');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.payload).toMatchObject({
+      orderCode: code,
+      reference,
+      reason: 'PAID_AFTER_CLOSE',
     });
   });
 
@@ -317,6 +401,96 @@ describe('sendDueNotifications (cron)', () => {
     );
     expect(await send()).toBe(1);
     expect(await outbox()).toMatchObject([{ status: 'sent', attempts: 2 }]);
+  });
+
+  it('marks a message failed, not sent again, when its lease runs out at the attempt limit', async () => {
+    const order = await customerWithOrder();
+    await move(order.orderId, 'received');
+    await conn.client.query(
+      `update notification_outbox set status = 'sending', attempts = $1,
+       locked_until = now() - interval '1 second'`,
+      [MAX_SEND_ATTEMPTS],
+    );
+    expect(await send()).toBe(0);
+    expect(sender.sent).toHaveLength(0);
+    expect(await outbox()).toMatchObject([{ status: 'failed', attempts: MAX_SEND_ATTEMPTS }]);
+    await makeDue();
+    expect(await send()).toBe(0);
+  });
+
+  it('does not let a run that lost its lease mark the row, whether the send worked or failed', async () => {
+    for (const failing of [false, true]) {
+      await conn.client.query('truncate notification_outbox');
+      const order = await customerWithOrder();
+      await move(order.orderId, 'received');
+      sender.failing = failing;
+      // While this run is sending, its lease runs out and another run claims the row.
+      sender.during = () =>
+        conn2.client.query(
+          `update notification_outbox set attempts = attempts + 1,
+           locked_until = now() + interval '5 minutes'`,
+        );
+      await send();
+      sender.during = null;
+      expect(await outbox()).toMatchObject([{ status: 'sending', attempts: 2 }]);
+    }
+    sender.failing = false;
+  });
+
+  it('keeps retrying a payment alert for about a day, an hour apart at most, then gives up', async () => {
+    const paid = await customerWithOrder();
+    await move(paid.orderId, 'received');
+    await move(paid.orderId, 'rejected', 'Out of rice');
+    await conn.client.query(`delete from notification_outbox where user_id is not null`);
+    failAll();
+
+    for (let attempt = 1; attempt < MAX_ALERT_ATTEMPTS; attempt++) {
+      await makeDue();
+      await send();
+    }
+    const waiting = await conn.client.query<{ status: string; wait: string }>(
+      `select status, extract(epoch from next_attempt_at - now())::int as wait from notification_outbox`,
+    );
+    expect(waiting.rows[0]!.status).toBe('pending');
+    expect(Number(waiting.rows[0]!.wait)).toBeLessThanOrEqual(3600);
+    expect(Number(waiting.rows[0]!.wait)).toBeGreaterThan(3500);
+
+    await makeDue();
+    await send();
+    expect(await outbox()).toMatchObject([{ status: 'failed', attempts: MAX_ALERT_ATTEMPTS }]);
+    sender.failing = false;
+  });
+
+  it('gives a customer email up after 5 tries but keeps a payment alert going', async () => {
+    const paid = await customerWithOrder();
+    await move(paid.orderId, 'received');
+    await move(paid.orderId, 'rejected', 'Out of rice');
+    failAll();
+    for (let attempt = 1; attempt <= MAX_SEND_ATTEMPTS; attempt++) {
+      await makeDue();
+      await send();
+    }
+    expect((await outbox()).map((r) => [r.kind, r.status])).toEqual([
+      ['order_confirmed', 'failed'],
+      ['payment_needs_attention', 'pending'],
+    ]);
+    sender.failing = false;
+  });
+
+  it('marks alerts with the environment outside production, and names the Paystack payment', async () => {
+    const { cookie, code, orderId } = await customerWithOrder();
+    const reference = await startCheckout(cookie, code);
+    paystack.pay(reference);
+    await webhook(chargeSuccessBody(reference, DELIVERY_TOTAL));
+    await move(orderId, 'rejected', 'Out of rice');
+
+    await send(conn, '[staging] ');
+    const alert = sender.sent.find((m) => m.to === SUPPORT)!;
+    expect(alert.subject).toBe(`[staging] Payment needs attention: order ${code}`);
+    expect(alert.text).toContain(`Reference: ${reference}`);
+    expect(alert.text).toContain('by Paystack');
+    const customer = sender.sent.find((m) => m.to !== SUPPORT)!;
+    expect(customer.subject).not.toContain('[staging]');
   });
 
   it('skips a message whose customer account is gone', async () => {

@@ -16,6 +16,7 @@ import {
   PasswordResetSchema,
   ResetPasswordBody,
   SignupBody,
+  StartSchema,
   VerifyEmailBody,
 } from './schemas';
 import {
@@ -27,6 +28,7 @@ import {
   resendCode,
   resetPassword,
   signUp,
+  startSignIn,
   updateProfile,
   verifyEmail,
   type RequestFacts,
@@ -77,6 +79,24 @@ const verifyRoute = createRoute({
   responses: {
     200: json(AuthResultSchema, 'Signed in; the session is in an httpOnly cookie.'),
     400: errorResponse('CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).'),
+    403: forbidden,
+    422: invalid,
+    429: limited,
+  },
+});
+
+const startRoute = createRoute({
+  method: 'post',
+  path: '/auth/start',
+  tags,
+  summary: 'Email-first sign-in: which screen comes next for this email',
+  description:
+    'Call it when the customer taps Continue after typing their email. create_password: show ' +
+    'sign-up; enter_password: show login; use_google: show the Google button. The other routes ' +
+    'still answer EMAIL_TAKEN, USE_GOOGLE and EMAIL_NOT_VERIFIED if the account changed in between.',
+  request: { body: jsonBody(EmailOnlyBody) },
+  responses: {
+    200: json(StartSchema, 'The next step.'),
     403: forbidden,
     422: invalid,
     429: limited,
@@ -241,6 +261,11 @@ export const customerRoutes = (deps: CustomerDeps) => {
     const result = await verifyEmail(ctx, requestFacts(c), c.req.valid('json'));
     setCookies(c, result.setCookies);
     return c.json({ user: await getCustomerView(ctx, result.userId) }, 200);
+  });
+
+  routes.openapi(startRoute, async (c) => {
+    const ctx = await customerContext(c);
+    return c.json(await startSignIn(ctx, requestFacts(c), c.req.valid('json')), 200);
   });
 
   routes.openapi(resendRoute, async (c) => {

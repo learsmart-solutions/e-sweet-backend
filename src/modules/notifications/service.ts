@@ -4,6 +4,7 @@ import { formatNaira, kobo } from '../../shared/money';
 import type { Executor } from '../../shared/tx';
 import {
   claimDueMessages,
+  failStaleAtLimit,
   finishMessage,
   insertMessage,
   retryMessageLater,
@@ -12,10 +13,18 @@ import {
 import type { NotificationSender, OutgoingEmail } from './sender';
 import type { NotificationKind } from './tables';
 
-/** Tries per message before it is given up (status failed). */
+/** Tries per customer email before it is given up (status failed). */
 export const MAX_SEND_ATTEMPTS = 5;
+/**
+ * Tries per payment alert: with the wait capped at an hour, about 22 hours of retries, inside the
+ * 24 hours Resend honours an idempotency key, so a short outage never loses one.
+ */
+export const MAX_ALERT_ATTEMPTS = 28;
+const LIMITS = { customer: MAX_SEND_ATTEMPTS, alert: MAX_ALERT_ATTEMPTS };
 const BATCH = 20;
-const LEASE_SECONDS = 120;
+/** Longer than a whole batch can take (20 sends × 10 s timeout), so no run takes over a live one. */
+const LEASE_SECONDS = 300;
+const MAX_BACKOFF_SECONDS = 3600;
 
 export type CustomerOrderEvent =
   'order_confirmed' | 'order_ready_for_pickup' | 'order_out_for_delivery';
@@ -44,7 +53,8 @@ export type AttentionReason =
   | 'AMOUNT_MISMATCH'
   | 'CURRENCY_MISMATCH'
   | 'REJECTED_AFTER_PAYMENT'
-  | 'CANCELLED_AFTER_PAYMENT';
+  | 'CANCELLED_AFTER_PAYMENT'
+  | 'DELIVERY_FAILED_AFTER_PAYMENT';
 
 /**
  * Queues an alert to the business (support) about money that needs attention. No customer details:
@@ -59,6 +69,10 @@ export const queuePaymentAlert = async (
     orderCode: string;
     amountKobo: number;
     reference: string | null;
+    /** Set for an order rejected or cancelled after payment: its payment is looked up when sending. */
+    orderId?: string;
+    /** The staff's reason for a reject, cancel or failed delivery. Only ever sent to support. */
+    note?: string;
   },
 ): Promise<void> => {
   await insertMessage(exec, {
@@ -67,6 +81,8 @@ export const queuePaymentAlert = async (
     userId: null,
     payload: {
       orderCode: alert.orderCode,
+      ...(alert.orderId && { orderId: alert.orderId }),
+      ...(alert.note && { note: alert.note }),
       amountKobo: alert.amountKobo,
       reference: alert.reference,
       reason: alert.reason,
@@ -84,6 +100,13 @@ const ALERT_TEXT: Record<AttentionReason, string> = {
   CURRENCY_MISMATCH: 'Paystack reports a currency other than naira. The order was not paid.',
   REJECTED_AFTER_PAYMENT: 'The kitchen rejected this order after it was paid.',
   CANCELLED_AFTER_PAYMENT: 'This order was cancelled after it was paid.',
+  DELIVERY_FAILED_AFTER_PAYMENT: 'This paid order could not be delivered and was cancelled.',
+};
+
+const CHANNEL_NAMES: Record<string, string> = {
+  cash: 'cash',
+  card: 'card',
+  bank_transfer: 'bank transfer',
 };
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -113,20 +136,32 @@ export const compose = (
     case 'order_out_for_delivery':
       return {
         subject: `Your e'sweet order ${code} is on its way`,
-        text: `Your order ${code} has left the kitchen with our rider. Keep your phone close.`,
+        text: `Your order ${code} has left the kitchen with our driver. Keep your phone close.`,
       };
     case 'payment_needs_attention': {
       const reason = str(payload.reason) as AttentionReason;
       const amount = num(payload.amountKobo);
       const reference = str(payload.reference);
+      const paid = num(payload.paidKobo);
+      const note = str(payload.note);
+      const naira = (value: number | null) =>
+        value === null ? 'unknown' : formatNaira(kobo(value));
+      const how =
+        str(payload.paidProvider) === 'manual'
+          ? `at the counter (${CHANNEL_NAMES[str(payload.paidChannel)] ?? str(payload.paidChannel)})`
+          : `by Paystack (${str(payload.paidChannel) || 'unknown'})`;
       return {
         subject: `Payment needs attention: order ${code}`,
         text:
           `${ALERT_TEXT[reason] ?? reason}\n\n` +
           `Order: ${code}\n` +
-          `Amount: ${amount === null ? 'unknown' : formatNaira(kobo(amount))}\n` +
-          (reference ? `Paystack reference: ${reference}\n` : '') +
-          `Reason: ${reason}\n\n` +
+          (paid === null
+            ? `Amount: ${naira(amount)}\n`
+            : `Order total: ${naira(amount)}\nPaid: ${naira(paid)} ${how}\n`) +
+          (reference ? `Reference: ${reference}\n` : '') +
+          `Reason: ${reason}\n` +
+          (note ? `Staff note: ${note}\n` : '') +
+          '\n' +
           'If the customer paid, refund them from the Paystack dashboard (or at the counter for a ' +
           'counter order).',
       };
@@ -134,14 +169,33 @@ export const compose = (
   }
 };
 
-/** Where messages go: the customer's address (undefined if the account is gone) or support's. */
-export type Recipients = {
-  customerEmail: (exec: Executor, userId: string) => Promise<string | undefined>;
-  supportEmail: string;
+/** The succeeded payment of an order, for a refund alert. */
+export type PaidWith = {
+  provider: string;
+  channel: string | null;
+  reference: string;
+  amountKobo: number;
 };
 
-/** Seconds before the next try: 1, 2, 4, 8 minutes. */
-const backoffSeconds = (attempts: number) => 60 * 2 ** Math.max(0, attempts - 1);
+/**
+ * What sending needs from outside this module: the customer's address (undefined if the account is
+ * gone), the alert address (ALERT_EMAIL), an order's succeeded payment, and a subject tag for
+ * alerts outside production (e.g. "[staging] ", empty in production).
+ */
+export type Recipients = {
+  customerEmail: (exec: Executor, userId: string) => Promise<string | undefined>;
+  alertEmail: string;
+  paymentOf: (exec: Executor, orderId: string) => Promise<PaidWith | undefined>;
+  subjectTag: string;
+};
+
+const isAlert = (message: OutboxRow) => message.kind === 'payment_needs_attention';
+const maxAttempts = (message: OutboxRow) =>
+  isAlert(message) ? MAX_ALERT_ATTEMPTS : MAX_SEND_ATTEMPTS;
+
+/** Seconds before the next try: 1, 2, 4, 8 … minutes, never more than an hour. */
+const backoffSeconds = (attempts: number) =>
+  Math.min(MAX_BACKOFF_SECONDS, 60 * 2 ** Math.min(20, Math.max(0, attempts - 1)));
 
 /**
  * Sends the messages that are due, one at a time, outside any transaction. A failure is retried
@@ -154,8 +208,15 @@ export const sendDueNotifications = async (
   sender: NotificationSender,
   recipients: Recipients,
 ): Promise<number> => {
+  for (const stale of await failStaleAtLimit(db, LIMITS)) {
+    logger[stale.kind === 'payment_needs_attention' ? 'error' : 'warn']({
+      event: 'notification_failed',
+      entityType: 'notification',
+      entityId: stale.id,
+    });
+  }
   let sent = 0;
-  for (const message of await claimDueMessages(db, BATCH, LEASE_SECONDS)) {
+  for (const message of await claimDueMessages(db, BATCH, LEASE_SECONDS, LIMITS)) {
     if (await sendOne(db, sender, recipients, message)) sent++;
   }
   return sent;
@@ -169,32 +230,49 @@ const sendOne = async (
 ): Promise<boolean> => {
   const to =
     message.userId === null
-      ? recipients.supportEmail
+      ? recipients.alertEmail
       : await recipients.customerEmail(db, message.userId);
   if (!to) {
     // The account was deleted since: nobody to tell.
-    await finishMessage(db, message.id, 'skipped', 'NO_RECIPIENT');
+    await finishMessage(db, message, 'skipped', 'NO_RECIPIENT');
     return false;
   }
+  let payload: Record<string, unknown> = message.payload;
+  const orderId = message.payload.orderId;
+  if (isAlert(message) && typeof orderId === 'string') {
+    const paid = await recipients.paymentOf(db, orderId);
+    if (paid) {
+      payload = {
+        ...payload,
+        reference: paid.reference,
+        paidKobo: paid.amountKobo,
+        paidProvider: paid.provider,
+        paidChannel: paid.channel,
+      };
+    }
+  }
+  const { subject, text } = compose(message.kind, payload);
   const email: OutgoingEmail = {
     to,
-    ...compose(message.kind, message.payload),
+    subject: isAlert(message) ? `${recipients.subjectTag}${subject}` : subject,
+    text,
     idempotencyKey: `notification-${message.id}`,
   };
   try {
     await sender.sendEmail(email);
   } catch (error) {
-    const giveUp = message.attempts >= MAX_SEND_ATTEMPTS;
-    logger.warn({
+    const giveUp = message.attempts >= maxAttempts(message);
+    // A lost payment alert means a refund nobody hears about: that is an error, not a warning.
+    logger[giveUp && isAlert(message) ? 'error' : 'warn']({
       event: giveUp ? 'notification_failed' : 'notification_retry',
       entityType: 'notification',
       entityId: message.id,
       ...errorFacts(error),
     });
-    if (giveUp) await finishMessage(db, message.id, 'failed', 'SEND_FAILED');
-    else await retryMessageLater(db, message.id, backoffSeconds(message.attempts), 'SEND_FAILED');
+    if (giveUp) await finishMessage(db, message, 'failed', 'SEND_FAILED');
+    else await retryMessageLater(db, message, backoffSeconds(message.attempts), 'SEND_FAILED');
     return false;
   }
-  await finishMessage(db, message.id, 'sent');
-  return true;
+  // False when another run took the row over meanwhile; it records the outcome instead.
+  return finishMessage(db, message, 'sent');
 };

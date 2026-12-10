@@ -28,6 +28,7 @@ import {
 } from './repo';
 import type { EmailCodePurpose, EmailSender } from './email';
 import type { GoogleClaims, GoogleIdTokenVerifier } from './google';
+import type { StartStep } from './schemas';
 import { rateLimitNetwork } from '../common/network';
 import { hashPassword } from '../common/password';
 import { normaliseNigerianPhone } from './phone';
@@ -60,6 +61,11 @@ export type RequestFacts = { ip: string; headers: Headers };
 export const RESEND_SECONDS = 45;
 const HOUR = 60 * 60;
 const HOURLY_LIMITS = { email: 5, ip: 20 } as const;
+/**
+ * Email-first sign-in: every sign-in starts here once, and many customers on mobile data share an
+ * IP network, so the per-IP cap is looser than the code routes'.
+ */
+export const START_LIMITS = { email: 20, ip: 60 } as const;
 /** Code checks (verify-email and reset-password together) per IP network an hour. */
 const CODE_CHECKS_PER_IP = 30;
 const VERIFY_OTP = 'email-verification';
@@ -416,6 +422,34 @@ export const googleSignIn = async (
     if (isAPIError(error) && error.statusCode === 401) throw new AppError('INVALID_ID_TOKEN');
     throw error;
   }
+};
+
+// ---- Email-first sign-in ------------------------------------------------------------------------
+
+/**
+ * Which screen comes after the email: create a password, enter it, or use Google. This says
+ * whether an email has an account, which sign-up and login already reveal (decision
+ * 2026-12-09-email-first-sign-in); its own hourly caps stop bulk checking. Writes only counters.
+ */
+export const startSignIn = async (
+  ctx: CustomerContext,
+  req: RequestFacts,
+  input: { email: string },
+): Promise<{ next: StartStep }> => {
+  const keys = await counterKeys(ctx.secret, input.email, req.ip);
+  await enforce(ctx.db, [
+    {
+      bucket: 'customer_start_email',
+      key: keys.email,
+      limit: START_LIMITS.email,
+      windowSeconds: HOUR,
+    },
+    { bucket: 'customer_start_ip', key: keys.ip, limit: START_LIMITS.ip, windowSeconds: HOUR },
+  ]);
+  const account = await findAccountByEmail(ctx.db, input.email);
+  if (!account || !account.emailVerified) return { next: 'create_password' };
+  if (account.hasPassword) return { next: 'enter_password' };
+  return { next: account.hasGoogle ? 'use_google' : 'create_password' };
 };
 
 // ---- Password reset ----------------------------------------------------------------------------

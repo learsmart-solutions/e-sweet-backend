@@ -30,6 +30,9 @@ RESEND_API_KEY=
 EMAIL_FROM=
 # Where replies to code emails go (the support inbox). Not a secret.
 EMAIL_REPLY_TO=
+# Where payment alerts go (money to refund). Not a secret. Outside production their subject is
+# tagged with APP_ENV, e.g. [staging].
+ALERT_EMAIL=
 
 # Paystack secret key: calls the API and checks webhook signatures. A secret. Use a TEST key
 # (sk_test_...) everywhere but production; the Worker refuses a live key outside production and a

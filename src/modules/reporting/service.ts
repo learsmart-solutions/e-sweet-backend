@@ -4,24 +4,38 @@ import type { Executor } from '../../shared/tx';
 import { paidOrderGroups, type PaidOrderGroup } from './repo';
 import type { DailyReport } from './schemas';
 
-/** Adds the groups up under `keyOf`, revenue counting only orders that were not refunded. */
-const rollUp = <K extends string>(
-  groups: PaidOrderGroup[],
-  keyOf: (group: PaidOrderGroup) => K,
-): Map<K, { count: number; revenueKobo: number }> => {
-  const totals = new Map<K, { count: number; revenueKobo: number }>();
-  for (const group of groups) {
-    const entry = totals.get(keyOf(group)) ?? { count: 0, revenueKobo: 0 };
-    entry.count += group.count;
-    if (!group.refunded) entry.revenueKobo += group.totalKobo;
-    totals.set(keyOf(group), entry);
-  }
-  return totals;
-};
+type Line = { count: number; revenueKobo: number; receivedKobo: number };
 
 /**
- * The owner's totals for one Lagos day: orders paid that day, their revenue (less orders rejected
- * or cancelled after payment, shown apart as refunds), by fulfilment, source and payment channel.
+ * Adds the groups up under `keyOf`: count and revenue cover kept orders only (refunded ones are in
+ * refunds), receivedKobo every paying payment. Lines come largest revenue first, ties by key, so
+ * the order is the same on every load.
+ */
+const rollUp = (groups: PaidOrderGroup[], keyOf: (group: PaidOrderGroup) => string) => {
+  const totals = new Map<string, Line>();
+  for (const group of groups) {
+    const entry = totals.get(keyOf(group)) ?? { count: 0, revenueKobo: 0, receivedKobo: 0 };
+    if (!group.refunded) {
+      entry.count += group.count;
+      entry.revenueKobo += group.totalKobo;
+    }
+    entry.receivedKobo += group.receivedKobo;
+    totals.set(keyOf(group), entry);
+  }
+  return [...totals].sort(
+    ([keyA, a], [keyB, b]) =>
+      b.revenueKobo - a.revenueKobo || (keyA < keyB ? -1 : keyA > keyB ? 1 : 0),
+  );
+};
+
+const sumOf = (groups: PaidOrderGroup[], field: keyof PaidOrderGroup) =>
+  groups.reduce((n, group) => n + (group[field] as number), 0);
+
+/**
+ * The owner's totals for one Lagos day: orders paid that day and kept, their revenue split into
+ * food, packs, delivery and discount, refunds (paid orders later rejected or cancelled) on their
+ * own, and breakdowns by fulfilment, source and payment channel. Each channel line also has the
+ * money that arrived on it, so the counter lines add up to /counter/totals.
  */
 export const dailyReport = async (db: Executor, date: string): Promise<DailyReport> => {
   let range: { start: Date; end: Date };
@@ -31,27 +45,26 @@ export const dailyReport = async (db: Executor, date: string): Promise<DailyRepo
     throw new AppError('VALIDATION_ERROR', { field: 'date', message: 'That day does not exist.' });
   }
   const groups = await paidOrderGroups(db, range.start, range.end);
+  const kept = groups.filter((g) => !g.refunded);
   const refunded = groups.filter((g) => g.refunded);
-  const all = rollUp(groups, () => 'all');
-  const total = all.get('all') ?? { count: 0, revenueKobo: 0 };
+  const line = ({ count, revenueKobo }: Line) => ({ count, revenueKobo });
   return {
     date,
-    orders: total.count,
-    revenueKobo: total.revenueKobo,
-    refunds: {
-      count: refunded.reduce((n, g) => n + g.count, 0),
-      totalKobo: refunded.reduce((n, g) => n + g.totalKobo, 0),
-    },
-    byFulfilment: [...rollUp(groups, (g) => g.fulfilmentType)].map(([fulfilmentType, line]) => ({
+    orders: sumOf(kept, 'count'),
+    revenueKobo: sumOf(kept, 'totalKobo'),
+    subtotalKobo: sumOf(kept, 'subtotalKobo'),
+    packFeeKobo: sumOf(kept, 'packFeeKobo'),
+    deliveryFeeKobo: sumOf(kept, 'deliveryFeeKobo'),
+    discountKobo: sumOf(kept, 'discountKobo'),
+    refunds: { count: sumOf(refunded, 'count'), totalKobo: sumOf(refunded, 'totalKobo') },
+    byFulfilment: rollUp(groups, (g) => g.fulfilmentType).map(([fulfilmentType, l]) => ({
       fulfilmentType,
-      ...line,
+      ...line(l),
     })),
-    bySource: [...rollUp(groups, (g) => g.source)].map(([source, line]) => ({ source, ...line })),
-    byPaymentChannel: [...rollUp(groups, (g) => `${g.provider}|${g.channel}`)].map(
-      ([key, line]) => {
-        const [provider = '', channel = ''] = key.split('|');
-        return { provider, channel, ...line };
-      },
-    ),
+    bySource: rollUp(groups, (g) => g.source).map(([source, l]) => ({ source, ...line(l) })),
+    byPaymentChannel: rollUp(groups, (g) => `${g.provider}|${g.channel}`).map(([key, l]) => {
+      const [provider = '', channel = ''] = key.split('|');
+      return { provider, channel, ...l };
+    }),
   };
 };
