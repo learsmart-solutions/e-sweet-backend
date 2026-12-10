@@ -203,7 +203,7 @@ export const createWebOrder = async (
  * The only way an order's status changes. A conditional update (WHERE status = the current one)
  * plus the stage timestamp, an order_events row and the order feed version, all in the caller's
  * transaction. INVALID_STATE_TRANSITION for a move not in the table, when the order is not in
- * `options.from` (the status the caller's screen showed), or when another request moved the order
+ * `options.from` (the status, or one of the statuses, the caller's move starts from), or when another request moved the order
  * first; VALIDATION_ERROR (field reason) when a cancel or reject has no reason.
  */
 export const transition = async (
@@ -211,7 +211,7 @@ export const transition = async (
   orderId: string,
   to: OrderStatus,
   actor: OrderActor,
-  options: { reason?: string; from?: OrderStatus } = {},
+  options: { reason?: string; from?: OrderStatus | readonly OrderStatus[] } = {},
 ): Promise<{ from: OrderStatus; to: OrderStatus }> => {
   const reason = options.reason?.trim() || null;
   if (needsReason(to) && reason === null) {
@@ -220,7 +220,9 @@ export const transition = async (
   const order = await findOrder(tx, orderId);
   if (!order) throw new AppError('NOT_FOUND');
   const from = order.status;
-  if (options.from !== undefined && options.from !== from) {
+  const expected =
+    options.from === undefined ? undefined : ([] as OrderStatus[]).concat(options.from);
+  if (expected && !expected.includes(from)) {
     throw new AppError('INVALID_STATE_TRANSITION');
   }
   // awaiting_payment is never a target, so every allowed move lands on a stamped status.
@@ -370,7 +372,7 @@ export const transitionByCode = async (
   code: string,
   to: OrderStatus,
   actor: OrderActor,
-  options: { reason?: string; from?: OrderStatus } = {},
+  options: { reason?: string; from?: OrderStatus | readonly OrderStatus[] } = {},
 ): Promise<{ from: OrderStatus; to: OrderStatus }> => {
   const order = await findOrderByCode(tx, code);
   if (!order) throw new AppError('NOT_FOUND');
