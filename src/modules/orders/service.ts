@@ -1,5 +1,6 @@
 import { quote } from '../checkout';
 import { normaliseNigerianPhone, type Customer } from '../identity';
+import { queueCustomerOrderEmail, queuePaymentAlert } from '../notifications';
 import { AppError } from '../../shared/errors';
 import type { Clock } from '../../shared/time';
 import { withTx, type Executor, type Tx } from '../../shared/tx';
@@ -7,9 +8,12 @@ import {
   assignDailyNumber,
   bumpOrderFeed,
   claimCustomerKey,
+  claimStaffKey,
   deleteKeysOlderThan,
   findCustomerKey,
+  findCounterOrderByCode,
   findCustomerOrderByCode,
+  findStaffKey,
   findOrder,
   findOrderByCode,
   insertOrder,
@@ -20,13 +24,14 @@ import {
   listItemsOfOrders,
   listOrderEvents,
   listOrderItems,
-  listUnpaidWebOrderIds,
+  listUnpaidCounterOrderRows,
+  listUnpaidOrderIds,
   moveOrderStatus,
   readFeedVersion,
   type OrderRow,
   type StampedStatus,
 } from './repo';
-import type { CreateOrderInput, OrderList, OrderView } from './schemas';
+import type { CreateCounterOrderInput, CreateOrderInput, OrderList, OrderView } from './schemas';
 import type { FulfilmentType, OrderSource, OrderStatus } from './tables';
 import { canMove, needsReason } from './transitions';
 
@@ -81,9 +86,10 @@ class KeyTaken extends Error {}
 /** The earlier order for this key, or IDEMPOTENCY_KEY_REUSED when the body differs. */
 const replay = async (
   db: Executor,
-  found: { requestHash: string; orderId: string },
+  found: { requestHash: string; orderId: string } | undefined,
   hash: string,
 ): Promise<{ order: OrderView; replayed: true }> => {
+  if (!found) throw new Error('The key was taken but its row is gone.');
   if (found.requestHash !== hash) throw new AppError('IDEMPOTENCY_KEY_REUSED');
   return { order: await orderView(db, (await findOrder(db, found.orderId))!), replayed: true };
 };
@@ -189,7 +195,7 @@ export const createWebOrder = async (
   } catch (error) {
     if (!(error instanceof KeyTaken)) throw error;
     // Another request with this key committed first; ours rolled back. Answer as a retry.
-    return replay(db, (await findCustomerKey(db, customer.id, idempotencyKey))!, hash);
+    return replay(db, await findCustomerKey(db, customer.id, idempotencyKey), hash);
   }
 };
 
@@ -224,7 +230,8 @@ export const transition = async (
   const moved = await moveOrderStatus(tx, orderId, from, to as StampedStatus, reason);
   if (!moved) throw new AppError('INVALID_STATE_TRANSITION');
   // Paid: the order reaches the kitchen and gets the number they will call out.
-  if (to === 'received') await assignDailyNumber(tx, orderId);
+  const callNumber = to === 'received' ? await assignDailyNumber(tx, orderId) : order.dailyNumber;
+  await queueMessagesFor(tx, order, from, to, callNumber);
 
   await insertOrderEvent(tx, {
     orderId,
@@ -237,6 +244,50 @@ export const transition = async (
   });
   await bumpOrderFeed(tx);
   return { from, to };
+};
+
+/** Statuses an order has only after it was paid. */
+const PAID_STATUSES: readonly OrderStatus[] = [
+  'received',
+  'preparing',
+  'ready',
+  'out_for_delivery',
+];
+
+/**
+ * The emails a move causes, queued in the move's transaction: the customer hears when the order is
+ * confirmed, ready for pickup or out for delivery (web orders only; walk-ins are at the counter),
+ * and support hears when a paid order is rejected or cancelled, so the money is refunded.
+ */
+const queueMessagesFor = async (
+  tx: Tx,
+  order: OrderRow,
+  from: OrderStatus,
+  to: OrderStatus,
+  callNumber: number | null,
+) => {
+  const about = { id: order.id, code: order.code, callNumber };
+  if (order.userId) {
+    const kind =
+      to === 'received'
+        ? 'order_confirmed'
+        : to === 'ready' && order.fulfilmentType === 'pickup'
+          ? 'order_ready_for_pickup'
+          : to === 'out_for_delivery'
+            ? 'order_out_for_delivery'
+            : null;
+    if (kind) await queueCustomerOrderEmail(tx, kind, { ...about, userId: order.userId });
+  }
+  if ((to === 'rejected' || to === 'cancelled') && PAID_STATUSES.includes(from)) {
+    await queuePaymentAlert(tx, {
+      key: `order:${order.id}`,
+      reason: to === 'rejected' ? 'REJECTED_AFTER_PAYMENT' : 'CANCELLED_AFTER_PAYMENT',
+      orderCode: order.code,
+      orderId: order.id,
+      amountKobo: order.totalKobo,
+      reference: null,
+    });
+  }
 };
 
 const orderView = async (db: Executor, row: OrderRow): Promise<OrderView> => {
@@ -442,9 +493,140 @@ export const findOrderForPayment = async (
   return row && payable(row);
 };
 
-/** Web orders still awaiting payment `minutes` after they were placed, oldest first. */
-export const listUnpaidWebOrders = (
+/** Orders still awaiting payment past their source's limit (web or counter), oldest first. */
+export const listUnpaidOrders = (
   db: Executor,
-  minutes: number,
+  minutes: { web: number; counter: number },
   limit = 100,
-): Promise<string[]> => listUnpaidWebOrderIds(db, minutes, limit);
+): Promise<string[]> => listUnpaidOrderIds(db, minutes, limit);
+
+/** The staff member placing or handling a counter order. */
+export type CounterStaff = { id: string; role: string };
+
+/**
+ * Enters a walk-in order at the counter: pickup, priced on the server like a web order, in
+ * awaiting_payment until staff confirm the money arrived. Same key and body as before: that
+ * order again; same key, other body: IDEMPOTENCY_KEY_REUSED.
+ */
+export const createCounterOrder = async (
+  db: Executor,
+  clock: Clock,
+  staff: CounterStaff,
+  idempotencyKey: string,
+  input: CreateCounterOrderInput,
+): Promise<{ order: OrderView; replayed: boolean }> => {
+  const hash = await requestHash(input);
+  const earlier = await findStaffKey(db, staff.id, idempotencyKey);
+  if (earlier) return replay(db, earlier, hash);
+
+  const phone = input.phone === undefined ? null : normaliseNigerianPhone(input.phone);
+  if (input.phone !== undefined && phone === null) {
+    throw new AppError('INVALID_PHONE', { field: 'phone' });
+  }
+  try {
+    const order = await withTx(db, async (tx) => {
+      const priced = await quote(tx, clock, { fulfilmentType: 'pickup', items: input.items });
+      const values = {
+        userId: null,
+        createdByStaffId: staff.id,
+        source: 'walk_in_counter' as const,
+        fulfilmentType: 'pickup' as const,
+        customerName: input.customerName ?? null,
+        customerPhone: phone,
+        kitchenNote: input.kitchenNote || null,
+        subtotalKobo: priced.subtotalKobo,
+        packCount: priced.packCount,
+        packUnitFeeKobo: priced.packUnitFeeKobo,
+        packFeeKobo: priced.packFeeKobo,
+        deliveryFeeKobo: priced.deliveryFeeKobo,
+        discountKobo: priced.discountKobo,
+        totalKobo: priced.totalKobo,
+      };
+      let row: OrderRow | undefined;
+      for (let attempt = 0; !row && attempt < CODE_ATTEMPTS; attempt++) {
+        row = await insertOrder(tx, newOrderCode(), values);
+      }
+      if (!row) throw new Error('No free order code after several tries.');
+      await insertOrderItems(
+        tx,
+        priced.lines.map((line, position) => ({
+          orderId: row.id,
+          menuItemId: line.menuItemId,
+          position,
+          name: line.name,
+          unitPriceKobo: line.unitPriceKobo,
+          quantity: line.quantity,
+          needsPack: line.needsPack,
+        })),
+      );
+      await insertOrderEvent(tx, {
+        orderId: row.id,
+        fromStatus: null,
+        toStatus: 'awaiting_payment',
+        actorKind: 'staff',
+        actorId: staff.id,
+        actorRole: staff.role,
+      });
+      const claimed = await claimStaffKey(tx, {
+        staffId: staff.id,
+        key: idempotencyKey,
+        requestHash: hash,
+        orderId: row.id,
+      });
+      if (!claimed) throw new KeyTaken();
+      return row;
+    });
+    return { order: await orderView(db, order), replayed: false };
+  } catch (error) {
+    if (!(error instanceof KeyTaken)) throw error;
+    return replay(db, await findStaffKey(db, staff.id, idempotencyKey), hash);
+  }
+};
+
+const COUNTER_LIST_LIMIT = 100;
+
+/** Counter orders waiting for their payment, oldest first, for the counter screen. */
+export const listUnpaidCounterOrders = async (db: Executor): Promise<OrderView[]> =>
+  Promise.all(
+    (await listUnpaidCounterOrderRows(db, COUNTER_LIST_LIMIT)).map((row) => orderView(db, row)),
+  );
+
+/** A counter order by code; NOT_FOUND for a web order or an unknown code. */
+export const getCounterOrder = async (db: Executor, code: string): Promise<OrderView> => {
+  const row = await findCounterOrderByCode(db, code);
+  if (!row) throw new AppError('NOT_FOUND');
+  return orderView(db, row);
+};
+
+/** Cancels a counter order whose money never came. Only while it awaits payment. */
+export const cancelCounterOrder = async (
+  db: Executor,
+  staff: CounterStaff,
+  code: string,
+  reason: string,
+): Promise<OrderView> => {
+  const row = await findCounterOrderByCode(db, code);
+  if (!row) throw new AppError('NOT_FOUND');
+  if (row.status !== 'awaiting_payment') throw new AppError('ORDER_NOT_PAYABLE');
+  await withTx(db, (tx) =>
+    transition(
+      tx,
+      row.id,
+      'cancelled',
+      { kind: 'staff', staffId: staff.id, role: staff.role },
+      {
+        reason,
+      },
+    ),
+  );
+  return getCounterOrder(db, code);
+};
+
+/** A counter order by code, for confirming its payment; undefined for a web order. */
+export const findCounterOrderForPayment = async (
+  db: Executor,
+  code: string,
+): Promise<PayableOrder | undefined> => {
+  const row = await findCounterOrderByCode(db, code);
+  return row && payable(row);
+};

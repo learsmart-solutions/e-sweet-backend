@@ -16,6 +16,7 @@ import { kitchenRoutes } from './modules/kitchen';
 import { orderRoutes } from './modules/orders';
 import { paymentRoutes, type PaystackGateway } from './modules/payments';
 import { adminStoreRoutes, storeRoutes } from './modules/settings';
+import { adminReportRoutes } from './modules/reporting';
 import { googleClientIdOf, paystackSecretKeyOf, resendConfigOf } from './shared/config';
 import type { Clock } from './shared/time';
 
@@ -38,6 +39,7 @@ export const buildApp = (deps: AppDeps = {}) =>
     api.route('/staff', staffRoutes());
     api.route('/admin', adminMenuRoutes());
     api.route('/admin', adminStoreRoutes());
+    api.route('/admin', adminReportRoutes());
     api.route(
       '/',
       customerRoutes({

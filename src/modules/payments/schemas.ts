@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { ORDER_STATUSES } from '../orders';
-import { PAYMENT_STATUSES } from './tables';
+import { MANUAL_CHANNELS, PAYMENT_STATUSES } from './tables';
 
 export const PayOrderParam = z.object({
   code: z
@@ -42,3 +42,46 @@ export const ChargeSuccessData = z.object({
   amount: z.number().int().nullable().optional(),
   currency: z.string().max(10).nullable().optional(),
 });
+
+export const ConfirmManualPaymentBody = z
+  .object({
+    channel: z.enum(MANUAL_CHANNELS).openapi({
+      description:
+        'How the money came: a transfer to the business account, a card on the POS, or cash at the window.',
+    }),
+    amountReceivedKobo: z
+      .number()
+      .int()
+      .positive()
+      .max(10_000_000_000)
+      .openapi({
+        description:
+          'In kobo: what the POS or bank app shows arrived, or for cash what the customer handed over. ' +
+          'At least the order total and at most ₦10,000 over it. For cash, the order total is recorded ' +
+          'and the rest is change.',
+        example: 730000,
+      }),
+    payerName: z.string().trim().min(1).max(100).optional(),
+  })
+  .openapi('ConfirmManualPaymentRequest');
+
+export const CounterTotalsQuery = z.object({
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .openapi({
+      param: { name: 'date', in: 'query' },
+      description: 'A Lagos calendar day.',
+      example: '2026-12-11',
+    }),
+});
+
+const Total = { count: z.number().int(), totalKobo: z.number().int() };
+export const CounterTotalsSchema = z
+  .object({
+    date: z.string(),
+    ...Total,
+    byChannel: z.array(z.object({ channel: z.string(), ...Total })),
+    byStaff: z.array(z.object({ staffId: z.string(), staffName: z.string(), ...Total })),
+  })
+  .openapi('CounterTotals');

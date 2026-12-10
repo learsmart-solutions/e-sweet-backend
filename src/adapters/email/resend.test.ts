@@ -79,4 +79,26 @@ describe('ResendEmailSender', () => {
     expect(error.message).not.toContain('ada@esweet.test');
     expect(error.message).not.toContain('482913');
   });
+
+  it('sends an order email with its idempotency key, and throws on a refusal', async () => {
+    const { calls, send } = recorder(200);
+    const email = {
+      to: 'ada@esweet.test',
+      subject: 'Your order ES-123456 is confirmed',
+      text: 'Thank you!',
+      idempotencyKey: 'notification-abc',
+    };
+    await new ResendEmailSender(config, send).sendEmail(email);
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers['Idempotency-Key']).toBe('notification-abc');
+    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({
+      to: ['ada@esweet.test'],
+      subject: email.subject,
+      text: 'Thank you!',
+    });
+    const refused = recorder(500);
+    await expect(new ResendEmailSender(config, refused.send).sendEmail(email)).rejects.toThrow(
+      'Resend answered 500',
+    );
+  });
 });

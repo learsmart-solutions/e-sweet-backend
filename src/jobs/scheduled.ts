@@ -1,7 +1,23 @@
-import { cleanUpCustomerCounters, cleanUpSignInCounters } from '../modules/identity';
+import {
+  cleanUpCustomerCounters,
+  cleanUpSignInCounters,
+  customerEmailOf,
+} from '../modules/identity';
+import { sendDueNotifications, type NotificationSender } from '../modules/notifications';
 import { cleanUpIdempotencyKeys } from '../modules/orders';
-import { expireUnpaidOrders, retryWebhookEvents, type PaystackGateway } from '../modules/payments';
-import { databaseUrlOf, paystackSecretKeyOf } from '../shared/config';
+import {
+  expireUnpaidOrders,
+  retryWebhookEvents,
+  succeededPaymentOf,
+  type PaystackGateway,
+} from '../modules/payments';
+import {
+  alertConfigOf,
+  databaseUrlOf,
+  paystackSecretKeyOf,
+  resendConfigOf,
+} from '../shared/config';
+import { ResendEmailSender } from '../adapters/email/resend';
 import { PaystackApi } from '../adapters/paystack/paystack';
 import { createRequestDb, type Db } from '../shared/db';
 import { errorFacts } from '../shared/errors';
@@ -12,8 +28,15 @@ export const DAILY_CRON = '30 2 * * *';
 /** Every 5 minutes: payments Paystack confirmed but we could not record, and unpaid orders. */
 export const PAYMENTS_CRON = '*/5 * * * *';
 
+/** Every minute: emails waiting in the outbox. */
+export const NOTIFICATIONS_CRON = '* * * * *';
+
 /** What a job may use besides the database. Built lazily: a job that needs none reads no secret. */
-export type JobDeps = { paystack: () => PaystackGateway };
+export type JobDeps = {
+  paystack: () => PaystackGateway;
+  /** The sender, where payment alerts go (ALERT_EMAIL), and their subject tag outside production. */
+  email: () => { sender: NotificationSender; alertEmail: string; subjectTag: string };
+};
 
 type Job = { name: string; run: (db: Db, deps: JobDeps) => Promise<number> };
 
@@ -27,6 +50,20 @@ const JOBS: Record<string, readonly Job[]> = {
     // Retry first: a stored, paid event must pay its order before the sweeper considers expiring it.
     { name: 'retry_webhook_events', run: (db, deps) => retryWebhookEvents(db, deps.paystack()) },
     { name: 'expire_unpaid_orders', run: (db, deps) => expireUnpaidOrders(db, deps.paystack()) },
+  ],
+  [NOTIFICATIONS_CRON]: [
+    {
+      name: 'send_notifications',
+      run: (db, deps) => {
+        const { sender, alertEmail, subjectTag } = deps.email();
+        return sendDueNotifications(db, sender, {
+          customerEmail: customerEmailOf,
+          alertEmail,
+          paymentOf: succeededPaymentOf,
+          subjectTag,
+        });
+      },
+    },
   ],
 };
 
@@ -48,6 +85,12 @@ export const runScheduled = async (
   const requestDb = createRequestDb(() => databaseUrlOf(env));
   const jobDeps: JobDeps = {
     paystack: deps.paystack ?? (() => new PaystackApi(paystackSecretKeyOf(env))),
+    email:
+      deps.email ??
+      (() => {
+        const config = resendConfigOf(env);
+        return { sender: new ResendEmailSender(config), ...alertConfigOf(env) };
+      }),
   };
   let failed: unknown;
   try {
