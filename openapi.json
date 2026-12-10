@@ -929,6 +929,11 @@
               "required": ["status", "at"]
             },
             "description": "Every status the order has had, oldest first."
+          },
+          "message": {
+            "type": ["string", "null"],
+            "description": "A fixed message to show the customer when a paid order was rejected or cancelled (the staff’s own reason is never shown); null otherwise.",
+            "example": "Your order couldn't be made. We'll refund you."
           }
         },
         "required": [
@@ -950,7 +955,8 @@
           "deliveryFeeKobo",
           "discountKobo",
           "totalKobo",
-          "history"
+          "history",
+          "message"
         ]
       },
       "OrderStatus": {
