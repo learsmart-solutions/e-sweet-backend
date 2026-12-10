@@ -420,6 +420,59 @@ describe('delivery and pickup moves', () => {
     ]);
   });
 
+  it('staff cancel an order being prepared or ready, with a reason, and it leaves the board', async () => {
+    const preparing = await paid();
+    expect((await act('chef', preparing, 'accept')).status).toBe(200);
+    for (const body of [undefined, {}, { reason: '  ' }]) {
+      const res = await act('chef', preparing, 'cancel', body);
+      expect(res.status).toBe(422);
+    }
+    expect(await statusOf(preparing)).toBe('preparing');
+    const res = await act('chef', preparing, 'cancel', { reason: 'Burnt, no more rice' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ code: preparing, status: 'cancelled' });
+    const row = await conn.client.query('select close_reason from orders where code = $1', [
+      preparing,
+    ]);
+    expect(row.rows[0]).toEqual({ close_reason: 'Burnt, no more rice' });
+    expect((await boardOf('chef')).orders.map((o) => o.code)).not.toContain(preparing);
+
+    const ready = await readyOrder(pickupBody);
+    expect((await act('attendant', ready, 'cancel', { reason: 'Not collected' })).status).toBe(200);
+    expect(await statusOf(ready)).toBe('cancelled');
+  });
+
+  it('refuses a cancel before the kitchen accepted it or once it is out for delivery', async () => {
+    const received = await paid();
+    const early = await act('chef', received, 'cancel', { reason: 'x' });
+    expect(early.status).toBe(409);
+    expect((await errorOf(early)).code).toBe('INVALID_STATE_TRANSITION');
+    expect(await statusOf(received)).toBe('received');
+
+    const out = await readyOrder();
+    expect((await act('driver', out, 'out-for-delivery')).status).toBe(200);
+    expect((await act('admin', out, 'cancel', { reason: 'x' })).status).toBe(409);
+    expect(await statusOf(out)).toBe('out_for_delivery');
+  });
+
+  it('a cancelled paid order queues one alert to support, with the reason', async () => {
+    const code = await readyOrder();
+    const body = { reason: 'Customer asked to cancel' };
+    expect((await act('admin', code, 'cancel', body)).status).toBe(200);
+    expect((await act('admin', code, 'cancel', body)).status).toBe(409);
+    const alerts = await conn.client.query<{ payload: Record<string, unknown> }>(
+      `select payload from notification_outbox
+       where kind = 'payment_needs_attention' and payload->>'orderCode' = $1`,
+      [code],
+    );
+    expect(alerts.rows.map((r) => r.payload)).toEqual([
+      expect.objectContaining({
+        reason: 'CANCELLED_AFTER_PAYMENT',
+        note: 'Customer asked to cancel',
+      }),
+    ]);
+  });
+
   it('refuses a failed delivery for an order not out for delivery, or a pickup order', async () => {
     const delivery = await readyOrder();
     const notOut = await act('driver', delivery, 'delivery-failed', { reason: 'x' });
@@ -474,6 +527,8 @@ describe('who may do what', () => {
     ['delivered', 'out_for_delivery', 'delivery', ['chef', 'attendant']],
     ['delivery-failed', 'out_for_delivery', 'delivery', ['chef', 'attendant']],
     ['collected', 'ready', 'pickup', ['chef', 'driver']],
+    ['cancel', 'preparing', 'delivery', ['driver']],
+    ['cancel', 'ready', 'pickup', ['driver']],
   ];
 
   const orderIn = async (status: OrderStatus, fulfilment: 'pickup' | 'delivery') => {
@@ -498,7 +553,7 @@ describe('who may do what', () => {
           who,
           code,
           action,
-          ['reject', 'delivery-failed'].includes(action) ? { reason: 'x' } : undefined,
+          ['reject', 'delivery-failed', 'cancel'].includes(action) ? { reason: 'x' } : undefined,
         );
         expect(res.status, who).toBe(403);
         expect((await errorOf(res)).code).toBe('FORBIDDEN');

@@ -28,6 +28,7 @@ const MOVE_ROLES: Record<BoardAction, [StaffRole, ...StaffRole[]]> = {
   delivered: ['driver', 'admin'],
   'delivery-failed': ['driver', 'admin'],
   collected: ['attendant', 'admin'],
+  cancel: ['attendant', 'chef', 'admin'],
 };
 
 const SUMMARIES: Record<BoardAction, string> = {
@@ -39,6 +40,7 @@ const SUMMARIES: Record<BoardAction, string> = {
   collected: 'Hand over a pickup order (ready → completed)',
   'delivery-failed':
     'A delivery that could not be made, with a reason (out_for_delivery → cancelled)',
+  cancel: 'Cancel an order being prepared or ready, with a reason (preparing | ready → cancelled)',
 };
 
 /** The signed-in staff member; requireStaff has run. */
@@ -79,7 +81,10 @@ const moveResponses = {
   422: errorResponse('VALIDATION_ERROR (field code or reason).'),
 };
 
-const moveRoute = (action: Exclude<BoardAction, 'reject'>) =>
+/** The moves that need no reason. */
+const MOVES = ['accept', 'ready', 'out-for-delivery', 'delivered', 'collected'] as const;
+
+const moveRoute = (action: (typeof MOVES)[number]) =>
   createRoute({
     method: 'post',
     path: `/kitchen/orders/{code}/${action}`,
@@ -92,14 +97,19 @@ const moveRoute = (action: Exclude<BoardAction, 'reject'>) =>
     responses: moveResponses,
   });
 
-const REASON_NOTES: Record<'reject' | 'delivery-failed', string> = {
+type ReasonAction = 'reject' | 'delivery-failed' | 'cancel';
+
+const REASON_NOTES: Record<ReasonAction, string> = {
   reject: 'A paid web order that is rejected must be refunded in the Paystack dashboard.',
   'delivery-failed':
     'For delivery orders only. The order leaves the board; a paid order must be refunded in the ' +
     'Paystack dashboard.',
+  cancel:
+    'The order leaves the board. Before the kitchen accepts it, reject instead; once it is out ' +
+    'for delivery, use delivery-failed. A paid order must be refunded in the Paystack dashboard.',
 };
 
-const reasonRoute = (action: 'reject' | 'delivery-failed') =>
+const reasonRoute = (action: ReasonAction) =>
   createRoute({
     method: 'post',
     path: `/kitchen/orders/{code}/${action}`,
@@ -111,8 +121,6 @@ const reasonRoute = (action: 'reject' | 'delivery-failed') =>
     request: { params: OrderCodeParam, body: jsonBody(ReasonBody) },
     responses: moveResponses,
   });
-
-const MOVES = ['accept', 'ready', 'out-for-delivery', 'delivered', 'collected'] as const;
 
 /** The staff board and the moves made from it. Every guard is on its route, never the router. */
 export const kitchenRoutes = () => {
@@ -133,7 +141,7 @@ export const kitchenRoutes = () => {
     );
   }
 
-  for (const action of ['reject', 'delivery-failed'] as const) {
+  for (const action of ['reject', 'delivery-failed', 'cancel'] as const) {
     routes.openapi(reasonRoute(action), async (c) =>
       c.json(
         await moveOrder(
