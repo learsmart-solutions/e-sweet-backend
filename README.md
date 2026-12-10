@@ -132,6 +132,10 @@ Secrets: every name in `secrets.required` in `wrangler.jsonc` (today `BETTER_AUT
 - Database: drizzle migrations only go forward. To undo one on staging, restore the `staging` branch to a point in time before it, or reset it from its parent, in the Neon console; then fix the migration in a new PR.
 - Hyperdrive: `npx wrangler hyperdrive delete <id>` and create it again.
 
+## Deploy to production
+
+Follow [RUNBOOK.md](RUNBOOK.md). `npm run deploy:production` refuses to run while `env.production` in `wrangler.jsonc` still holds a `<PLACEHOLDER>`, or from anything but a clean `main` at `origin/main`.
+
 ## Online payments (Paystack)
 
 1. The site calls `POST /api/orders/{code}/pay` and sends the customer to the `authorizationUrl` it gets back.

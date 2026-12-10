@@ -61,9 +61,9 @@
       "vars": {
         "APP_ENV": "production",
         "REQUIRE_PHONE_VERIFIED": "false",
-        "GOOGLE_CLIENT_ID": "<GOOGLE_CLIENT_ID_PRODUCTION>",
-        "EMAIL_FROM": "<EMAIL_FROM_PRODUCTION>",
-        "EMAIL_REPLY_TO": "<EMAIL_REPLY_TO_PRODUCTION>",
+        "GOOGLE_CLIENT_ID": "516301800218-nui18aknv1akdmh5mjue22hnoumlgldh.apps.googleusercontent.com",
+        "EMAIL_FROM": "e'sweet <codes@mail.e-sweet.ng>",
+        "EMAIL_REPLY_TO": "support@e-sweet.ng",
         "ALERT_EMAIL": "support@e-sweet.ng",
       },
     },
