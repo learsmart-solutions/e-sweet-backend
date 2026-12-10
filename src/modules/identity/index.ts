@@ -4,6 +4,7 @@ export {
   authenticate,
   cleanUpSignInCounters,
   createAdmin,
+  staffNames,
   type AuthContext,
   type NewAdmin,
   type Staff,

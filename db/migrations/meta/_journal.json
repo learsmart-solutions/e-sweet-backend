@@ -85,6 +85,13 @@
       "when": 1796675161866,
       "tag": "0011_payments_order_link",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796770505990,
+      "tag": "0012_counter_payments",
+      "breakpoints": true
     }
   ]
 }

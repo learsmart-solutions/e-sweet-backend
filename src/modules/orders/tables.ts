@@ -108,7 +108,8 @@ export const orders = pgTable(
     ),
     check(
       'orders_contact_chk',
-      sql`${t.anonymisedAt} is not null or (${t.customerName} is not null and ${t.customerPhone} is not null)`,
+      // Walk-in customers may leave their name and phone out.
+      sql`${t.anonymisedAt} is not null or ${t.source} = 'walk_in_counter' or (${t.customerName} is not null and ${t.customerPhone} is not null)`,
     ),
     check('orders_phone_format_chk', sql`${t.customerPhone} ~ '^[+]234[789][01][0-9]{8}$'`),
     check(

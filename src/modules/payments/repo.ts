@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../shared/tx';
 import type { VerifiedTransaction } from './gateway';
-import { payments, webhookEvents, type PaymentStatus } from './tables';
+import { payments, webhookEvents, type ManualChannel, type PaymentStatus } from './tables';
 
 export type PaymentRow = typeof payments.$inferSelect;
 export type WebhookEventRow = typeof webhookEvents.$inferSelect;
@@ -208,3 +208,65 @@ export const listUnprocessedEvents = (
     .where(and(isNull(webhookEvents.processedAt), lt(webhookEvents.attempts, maxAttempts)))
     .orderBy(asc(webhookEvents.receivedAt))
     .limit(limit);
+
+export type ManualPaymentValues = {
+  orderId: string;
+  amountKobo: number;
+  channel: ManualChannel;
+  confirmedByStaffId: string;
+  payerName: string | null;
+};
+
+/** Records a counter payment staff saw arrive: provider manual, succeeded now. */
+export const insertManualPayment = async (tx: Tx, values: ManualPaymentValues): Promise<string> =>
+  (
+    await tx
+      .insert(payments)
+      .values({
+        ...values,
+        provider: 'manual',
+        reference: `MAN-${crypto.randomUUID()}`,
+        status: 'succeeded',
+        paidAt: sql`now()`,
+      })
+      .returning({ id: payments.id })
+  )[0]!.id;
+
+export type CounterTotalRow = {
+  channel: string;
+  staffId: string;
+  count: number;
+  totalKobo: number;
+};
+
+/** Counter payments confirmed in [start, end), summed per channel and staff member. */
+export const counterTotalsBetween = async (
+  db: Executor,
+  start: Date,
+  end: Date,
+): Promise<CounterTotalRow[]> =>
+  (
+    await db
+      .select({
+        channel: payments.channel,
+        staffId: payments.confirmedByStaffId,
+        count: sql<string>`count(*)`,
+        totalKobo: sql<string>`coalesce(sum(${payments.amountKobo}), 0)`,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.provider, 'manual'),
+          eq(payments.status, 'succeeded'),
+          gte(payments.paidAt, start),
+          lt(payments.paidAt, end),
+        ),
+      )
+      .groupBy(payments.channel, payments.confirmedByStaffId)
+      .orderBy(asc(payments.channel), asc(payments.confirmedByStaffId))
+  ).map((row) => ({
+    channel: row.channel ?? '',
+    staffId: row.staffId ?? '',
+    count: Number(row.count),
+    totalKobo: Number(row.totalKobo),
+  }));

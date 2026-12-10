@@ -62,7 +62,9 @@
                   "STORE_CLOSED",
                   "ITEM_UNAVAILABLE",
                   "ORDER_NOT_PAYABLE",
-                  "PAYMENT_IN_PROGRESS"
+                  "PAYMENT_IN_PROGRESS",
+                  "AMOUNT_BELOW_TOTAL",
+                  "AMOUNT_ABOVE_TOTAL"
                 ]
               },
               "message": {
@@ -950,6 +952,43 @@
           "totalKobo"
         ]
       },
+      "CreateCounterOrderRequest": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menuItemId": { "type": "string", "format": "uuid" },
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+              },
+              "required": ["menuItemId", "quantity"]
+            },
+            "minItems": 1,
+            "maxItems": 30
+          },
+          "customerName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 101
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Nigerian number, if given."
+          },
+          "kitchenNote": { "type": "string", "maxLength": 300 }
+        },
+        "required": ["items"]
+      },
+      "CancelOrderRequest": {
+        "type": "object",
+        "properties": {
+          "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
+        },
+        "required": ["reason"]
+      },
       "Checkout": {
         "type": "object",
         "properties": {
@@ -989,6 +1028,59 @@
           }
         },
         "required": ["orderStatus", "paymentStatus"]
+      },
+      "ConfirmManualPaymentRequest": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": ["bank_transfer", "card", "cash"],
+            "description": "How the money came: a transfer to the business account, a card on the POS, or cash at the window."
+          },
+          "amountReceivedKobo": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000000,
+            "description": "In kobo: what the POS or bank app shows arrived, or for cash what the customer handed over. At least the order total and at most ₦10,000 over it. For cash, the order total is recorded and the rest is change.",
+            "example": 730000
+          },
+          "payerName": { "type": "string", "minLength": 1, "maxLength": 100 }
+        },
+        "required": ["channel", "amountReceivedKobo"]
+      },
+      "CounterTotals": {
+        "type": "object",
+        "properties": {
+          "date": { "type": "string" },
+          "count": { "type": "integer" },
+          "totalKobo": { "type": "integer" },
+          "byChannel": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": { "type": "string" },
+                "count": { "type": "integer" },
+                "totalKobo": { "type": "integer" }
+              },
+              "required": ["channel", "count", "totalKobo"]
+            }
+          },
+          "byStaff": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "staffId": { "type": "string" },
+                "staffName": { "type": "string" },
+                "count": { "type": "integer" },
+                "totalKobo": { "type": "integer" }
+              },
+              "required": ["staffId", "staffName", "count", "totalKobo"]
+            }
+          }
+        },
+        "required": ["date", "count", "totalKobo", "byChannel", "byStaff"]
       }
     },
     "parameters": {}
@@ -2818,6 +2910,257 @@
         }
       }
     },
+    "/api/counter/orders": {
+      "post": {
+        "tags": ["Counter"],
+        "summary": "Enter a walk-in order (pickup, awaiting payment); safe to retry with the same key",
+        "description": "Priced on the server. The order reaches the kitchen only once staff confirm the payment. Name and phone are optional.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "A new UUID per order the customer means to place; reuse it when retrying the same request."
+            },
+            "required": true,
+            "description": "A new UUID per order the customer means to place; reuse it when retrying the same request.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCounterOrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A retry: the order entered earlier with this key.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "201": {
+            "description": "Entered; take the payment next.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not counter or admin staff, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, INVALID_PHONE or IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": ["Counter"],
+        "summary": "Walk-in orders still waiting for their payment, oldest first",
+        "security": [{ "staffSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Up to 100 orders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orders": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Order" }
+                    }
+                  },
+                  "required": ["orders"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not counter or admin staff, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/counter/orders/{code}": {
+      "get": {
+        "tags": ["Counter"],
+        "summary": "One walk-in order",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not counter or admin staff, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND, also for a web order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/counter/orders/{code}/cancel": {
+      "post": {
+        "tags": ["Counter"],
+        "summary": "Cancel a walk-in order whose payment never came",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CancelOrderRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cancelled.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not counter or admin staff, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND, also for a web order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "ORDER_NOT_PAYABLE: it is no longer waiting for payment.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orders/{code}/pay": {
       "post": {
         "tags": ["Payments"],
@@ -2964,6 +3307,142 @@
           },
           "413": {
             "description": "PAYLOAD_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/counter/orders/{code}/confirm-payment": {
+      "post": {
+        "tags": ["Counter"],
+        "summary": "Confirm a walk-in order is paid, once the money shows on the POS or bank app",
+        "description": "Never from the customer’s phone screen. Records the payment and sends the order to the kitchen with its call-out number.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmManualPaymentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paid; the order is with the kitchen.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Order" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not counter or admin staff, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND, also for a web order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "ORDER_NOT_PAYABLE: already paid, cancelled or expired.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "AMOUNT_BELOW_TOTAL or AMOUNT_ABOVE_TOTAL (field amountReceivedKobo), or VALIDATION_ERROR.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/counter/totals": {
+      "get": {
+        "tags": ["Counter"],
+        "summary": "Counter money confirmed on a Lagos day, by channel and staff member",
+        "description": "For the end-of-day check against the POS and bank statement.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "A Lagos calendar day.",
+              "example": "2026-12-11"
+            },
+            "required": true,
+            "description": "A Lagos calendar day.",
+            "name": "date",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The day’s totals.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CounterTotals" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not counter or admin staff, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field date).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

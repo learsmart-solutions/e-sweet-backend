@@ -19,6 +19,10 @@ import {
 export const PAYMENT_PROVIDERS = ['paystack', 'manual'] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
+/** How counter money arrives; cash change goes back to the customer, so only the total is kept. */
+export const MANUAL_CHANNELS = ['bank_transfer', 'card', 'cash'] as const;
+export type ManualChannel = (typeof MANUAL_CHANNELS)[number];
+
 export const PAYMENT_STATUSES = ['pending', 'succeeded', 'failed', 'abandoned'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
@@ -43,6 +47,9 @@ export const payments = pgTable(
     /** Paystack's authorization_url, saved after Initialize answers. */
     checkoutUrl: text('checkout_url'),
     gatewayResponse: text('gateway_response'),
+    /** Counter payments: the staff member who saw the money arrive, and the payer's name if given. */
+    confirmedByStaffId: uuid('confirmed_by_staff_id'),
+    payerName: text('payer_name'),
     createdAt: at('created_at').notNull().defaultNow(),
     paidAt: at('paid_at'),
     updatedAt: at('updated_at').notNull().defaultNow(),
@@ -66,6 +73,17 @@ export const payments = pgTable(
       sql`${t.status} <> 'succeeded' or ${t.channel} is not null`,
     ),
     // One live attempt per order: a double tap finds it instead of starting a second.
+    check(
+      'payments_manual_chk',
+      sql`${t.provider} <> 'manual' or (${t.status} = 'succeeded' and ${t.confirmedByStaffId} is not null and ${t.channel} in ('bank_transfer','card','cash'))`,
+    ),
+    check(
+      'payments_payer_name_len_chk',
+      sql`${t.payerName} is null or char_length(${t.payerName}) between 1 and 100`,
+    ),
+    index('payments_manual_paid_idx')
+      .on(t.paidAt)
+      .where(sql`${t.provider} = 'manual'`),
     uniqueIndex('payments_one_pending_per_order_key')
       .on(t.orderId)
       .where(sql`${t.status} = 'pending'`),
