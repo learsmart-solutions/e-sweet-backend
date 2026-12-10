@@ -62,11 +62,11 @@ describe('inviting staff', () => {
   it('an admin invites a kitchen user: 201, the token once, only its hash stored, audited in the same transaction', async () => {
     const { admin, cookie } = await asAdmin();
 
-    const res = await invite(cookie, { email: '  New.Cook@Esweet.TEST ', role: 'kitchen' });
+    const res = await invite(cookie, { email: '  New.Cook@Esweet.TEST ', role: 'chef' });
 
     expect(res.status).toBe(201);
     const body = (await res.json()) as InviteResponse;
-    expect(body.invite).toMatchObject({ email: 'new.cook@esweet.test', role: 'kitchen' });
+    expect(body.invite).toMatchObject({ email: 'new.cook@esweet.test', role: 'chef' });
     expect(Object.keys(body.invite).sort()).toEqual(['email', 'expiresAt', 'id', 'role']);
     expect(body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
@@ -90,12 +90,12 @@ describe('inviting staff', () => {
         entity_type: 'staff_invite',
         entity_id: body.invite.id,
         before: null,
-        after: { email: '[changed]', role: 'kitchen', expiresAt: body.invite.expiresAt },
+        after: { email: '[changed]', role: 'chef', expiresAt: body.invite.expiresAt },
       },
     ]);
   });
 
-  it.each(['counter', 'dispatcher'] as const)('an admin can invite a %s user', async (role) => {
+  it.each(['attendant', 'driver'] as const)('an admin can invite a %s user', async (role) => {
     const { cookie } = await asAdmin();
 
     expect((await invite(cookie, { email: `${role}@esweet.test`, role })).status).toBe(201);
@@ -124,14 +124,14 @@ describe('inviting staff', () => {
     },
   );
 
-  it.each(['kitchen', 'counter', 'dispatcher'] as const)(
+  it.each(['chef', 'attendant', 'driver'] as const)(
     'a %s user calling the admin-only invite route is FORBIDDEN, nothing written',
     async (role) => {
       const staff = await makeStaff(conn.db, client, role);
       const cookie = await signedIn(client, staff);
       const before = await count('select 1 from staff_invites');
 
-      for (const grant of ['kitchen', 'counter', 'dispatcher', 'admin']) {
+      for (const grant of ['chef', 'attendant', 'driver', 'admin']) {
         const res = await invite(cookie, { email: 'friend@esweet.test', role: grant });
         expect(res.status).toBe(403);
         expect(await errorOf(res)).toMatchObject({ code: 'FORBIDDEN' });
@@ -142,7 +142,7 @@ describe('inviting staff', () => {
 
   it('without a session it is UNAUTHENTICATED', async () => {
     const res = await client.call('POST', '/staff/invites', {
-      body: { email: 'friend@esweet.test', role: 'kitchen' },
+      body: { email: 'friend@esweet.test', role: 'chef' },
     });
 
     expect(res.status).toBe(401);
@@ -155,7 +155,7 @@ describe('inviting staff', () => {
     const res = await client.call('POST', '/staff/invites', {
       cookie,
       origin: 'https://evil.example',
-      body: { email: 'friend@esweet.test', role: 'kitchen' },
+      body: { email: 'friend@esweet.test', role: 'chef' },
     });
 
     expect(res.status).toBe(403);
@@ -165,7 +165,7 @@ describe('inviting staff', () => {
   it('an email that is already staff is EMAIL_TAKEN', async () => {
     const { admin, cookie } = await asAdmin();
 
-    const res = await invite(cookie, { email: admin.email.toUpperCase(), role: 'kitchen' });
+    const res = await invite(cookie, { email: admin.email.toUpperCase(), role: 'chef' });
 
     expect(res.status).toBe(409);
     expect(await errorOf(res)).toMatchObject({ code: 'EMAIL_TAKEN', field: 'email' });
@@ -174,10 +174,10 @@ describe('inviting staff', () => {
   it('a new invite to the same email replaces the old one; the old token stops working', async () => {
     const { cookie } = await asAdmin();
     const first = (await (
-      await invite(cookie, { email: 'cook@esweet.test', role: 'kitchen' })
+      await invite(cookie, { email: 'cook@esweet.test', role: 'chef' })
     ).json()) as InviteResponse;
     const second = (await (
-      await invite(cookie, { email: 'cook@esweet.test', role: 'counter' })
+      await invite(cookie, { email: 'cook@esweet.test', role: 'attendant' })
     ).json()) as InviteResponse;
 
     const old = await accept({ token: first.token, name: 'Cook', password: PASSWORD });
@@ -186,15 +186,15 @@ describe('inviting staff', () => {
 
     const res = await accept({ token: second.token, name: 'Cook', password: PASSWORD });
     expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ staff: { role: 'counter' } });
+    expect(await res.json()).toMatchObject({ staff: { role: 'attendant' } });
   });
 
   it('two invites to the same email at once: never two open invites; a loser gets CONFLICT', async () => {
     const { cookie } = await asAdmin();
 
     const results = await Promise.all([
-      invite(cookie, { email: 'cook@esweet.test', role: 'kitchen' }),
-      invite(cookie, { email: 'cook@esweet.test', role: 'counter' }),
+      invite(cookie, { email: 'cook@esweet.test', role: 'chef' }),
+      invite(cookie, { email: 'cook@esweet.test', role: 'attendant' }),
     ]);
 
     for (const res of results) expect([201, 409]).toContain(res.status);
@@ -211,14 +211,14 @@ describe('inviting staff', () => {
 });
 
 describe('accepting an invite', () => {
-  const invited = async (role: 'kitchen' | 'counter' | 'dispatcher' = 'kitchen') => {
+  const invited = async (role: 'chef' | 'attendant' | 'driver' = 'chef') => {
     const { cookie } = await asAdmin();
     const res = await invite(cookie, { email: 'cook@esweet.test', role });
     return (await res.json()) as InviteResponse;
   };
 
   it('sets the password: the new user signs in with it and has the invited role', async () => {
-    const { token, invite: inv } = await invited('kitchen');
+    const { token, invite: inv } = await invited('chef');
 
     const res = await accept({ token, name: 'Ada Cook', password: PASSWORD });
 
@@ -228,7 +228,7 @@ describe('accepting an invite', () => {
       id: expect.any(String),
       name: 'Ada Cook',
       email: 'cook@esweet.test',
-      role: 'kitchen',
+      role: 'chef',
     });
     // Accepting doesn't sign in; the new user signs in with the password they just set.
     expect(res.headers.getSetCookie()).toEqual([]);
@@ -243,17 +243,17 @@ describe('accepting an invite', () => {
 
     const signIn = await client.signIn('cook@esweet.test', PASSWORD);
     expect(signIn.status).toBe(200);
-    expect(await signIn.json()).toMatchObject({ staff: { id: staff.id, role: 'kitchen' } });
+    expect(await signIn.json()).toMatchObject({ staff: { id: staff.id, role: 'chef' } });
 
     expect(await auditRows('staff_user', staff.id)).toEqual([
       {
         actor_id: staff.id,
-        actor_role: 'kitchen',
+        actor_role: 'chef',
         action: 'staff_user.created',
         entity_type: 'staff_user',
         entity_id: staff.id,
         before: null,
-        after: { email: '[changed]', name: '[changed]', role: 'kitchen', inviteId: inv.id },
+        after: { email: '[changed]', name: '[changed]', role: 'chef', inviteId: inv.id },
       },
     ]);
   });

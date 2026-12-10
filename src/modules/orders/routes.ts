@@ -72,7 +72,7 @@ const getOrderRoute = createRoute({
   },
 });
 
-// ---- Counter (walk-in) orders: counter staff and admin ----
+// ---- Counter (walk-in) orders: attendant and admin ----
 
 const staffAuth = [{ staffSession: [] }];
 
@@ -91,7 +91,7 @@ const createCounterOrderRoute = createRoute({
     'Priced on the server. The order reaches the kitchen only once staff confirm the payment. ' +
     'Name and phone are optional.',
   security: staffAuth,
-  middleware: [noStore(), csrf(), requireStaff(), requireRole('counter', 'admin')] as const,
+  middleware: [noStore(), csrf(), requireStaff(), requireRole('attendant', 'admin')] as const,
   request: { headers: IdempotencyKeyHeader, body: jsonBody(CreateCounterOrderBody) },
   responses: {
     201: json(OrderSchema, 'Entered; take the payment next.'),
@@ -108,7 +108,7 @@ const listCounterOrdersRoute = createRoute({
   tags: ['Counter'],
   summary: 'Walk-in orders still waiting for their payment, oldest first',
   security: staffAuth,
-  middleware: [noStore(), requireStaff(), requireRole('counter', 'admin')] as const,
+  middleware: [noStore(), requireStaff(), requireRole('attendant', 'admin')] as const,
   responses: {
     200: json(z.object({ orders: z.array(OrderSchema) }), 'Up to 100 orders.'),
     ...counterErrors,
@@ -121,7 +121,7 @@ const getCounterOrderRoute = createRoute({
   tags: ['Counter'],
   summary: 'One walk-in order',
   security: staffAuth,
-  middleware: [noStore(), requireStaff(), requireRole('counter', 'admin')] as const,
+  middleware: [noStore(), requireStaff(), requireRole('attendant', 'admin')] as const,
   request: { params: OrderCodeParam },
   responses: {
     200: json(OrderSchema, 'The order.'),
@@ -136,7 +136,7 @@ const cancelCounterOrderRoute = createRoute({
   tags: ['Counter'],
   summary: 'Cancel a walk-in order whose payment never came',
   security: staffAuth,
-  middleware: [noStore(), csrf(), requireStaff(), requireRole('counter', 'admin')] as const,
+  middleware: [noStore(), csrf(), requireStaff(), requireRole('attendant', 'admin')] as const,
   request: { params: OrderCodeParam, body: jsonBody(CancelOrderBody) },
   responses: {
     200: json(OrderSchema, 'Cancelled.'),

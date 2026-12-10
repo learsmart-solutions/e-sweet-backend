@@ -18,7 +18,7 @@ const appWith = (staff: { id: string; role: string } | undefined) =>
       if (staff) c.set('staff', { name: 'Test', email: 't@esweet.test', ...staff } as Staff);
       await next();
     });
-    api.use('/kitchen-board', requireRole('kitchen', 'admin'));
+    api.use('/kitchen-board', requireRole('chef', 'admin'));
     api.get('/kitchen-board', (c) => c.json({ ok: true }));
   });
 
@@ -29,11 +29,11 @@ const get = (staff: { id: string; role: string } | undefined, path: string) =>
 describe('requireRole', () => {
   it('lets a listed role through', async () => {
     expect((await get({ id: 'a1', role: 'admin' }, '/admin-only')).status).toBe(200);
-    expect((await get({ id: 'k1', role: 'kitchen' }, '/kitchen-board')).status).toBe(200);
+    expect((await get({ id: 'k1', role: 'chef' }, '/kitchen-board')).status).toBe(200);
     expect((await get({ id: 'a1', role: 'admin' }, '/kitchen-board')).status).toBe(200);
   });
 
-  it.each(['kitchen', 'counter', 'dispatcher'])(
+  it.each(['chef', 'attendant', 'driver'])(
     'refuses %s on an admin route with FORBIDDEN',
     async (role) => {
       const res = await get({ id: 'x1', role }, '/admin-only');

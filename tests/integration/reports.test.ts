@@ -56,7 +56,7 @@ beforeAll(async () => {
   staff = staffClient(buildApp({ clock: fixedClock(NOON) }));
   const admin = await makeAdmin(conn.db);
   adminCookie = await signedIn(staff, admin);
-  counterCookie = await signedIn(staff, await makeStaff(conn.db, staff, 'counter'));
+  counterCookie = await signedIn(staff, await makeStaff(conn.db, staff, 'attendant'));
 
   const email = new FakeEmail();
   shop = customerClient({ email, google: new FakeGoogle(), clock: fixedClock(NOON) });

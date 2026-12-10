@@ -106,24 +106,24 @@ describe('audit.record', () => {
         actor: staffActor,
         action: 'staff_user.updated',
         entity: { type: 'staff_user', id: entityId },
-        before: { email: 'old@esweet.test', role: 'kitchen', phone: null },
+        before: { email: 'old@esweet.test', role: 'chef', phone: null },
         after: {
           email: 'new@esweet.test',
-          role: 'counter',
+          role: 'attendant',
           phone: '+2348031234567',
           contact: { name: 'Ada Obi', address: { street: '1 Marina', area: 'Lekki' } },
-          people: [{ firstName: 'Ada', lastName: 'Obi', role: 'kitchen' }],
+          people: [{ firstName: 'Ada', lastName: 'Obi', role: 'chef' }],
         },
       });
 
       const [row] = await rowsFor(tx, entityId);
-      expect(row!.before).toEqual({ email: '[changed]', role: 'kitchen', phone: null });
+      expect(row!.before).toEqual({ email: '[changed]', role: 'chef', phone: null });
       expect(row!.after).toEqual({
         email: '[changed]',
-        role: 'counter',
+        role: 'attendant',
         phone: '[changed]',
         contact: { name: '[changed]', address: '[changed]' },
-        people: [{ firstName: '[changed]', lastName: '[changed]', role: 'kitchen' }],
+        people: [{ firstName: '[changed]', lastName: '[changed]', role: 'chef' }],
       });
       const stored = JSON.stringify(row);
       for (const value of ['esweet.test', '+234', 'Ada', 'Obi', 'Marina', 'Lekki']) {

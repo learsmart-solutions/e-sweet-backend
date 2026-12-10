@@ -165,7 +165,7 @@ const isInvitable = (role: string): role is InvitableRole =>
   (INVITABLE_ROLES as readonly string[]).includes(role);
 
 /**
- * An admin invites an email with a role. Admins may grant kitchen, counter or dispatcher only
+ * An admin invites an email with a role. Admins may grant chef, attendant or driver only
  * (FORBIDDEN on role otherwise). EMAIL_TAKEN if the email is already staff. An open invite to the
  * same email is revoked. The token is returned once; only its SHA-256 is stored. email must
  * already be normalised (emailSchema).

@@ -29,7 +29,7 @@ export const BOARD_ACTIONS = {
 export type BoardAction = keyof typeof BOARD_ACTIONS;
 
 /** Roles that deliver, and so see the customer's phone and address. */
-const SEES_CONTACT: ReadonlySet<StaffRole> = new Set(['dispatcher', 'admin']);
+const SEES_CONTACT: ReadonlySet<StaffRole> = new Set(['driver', 'admin']);
 
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 

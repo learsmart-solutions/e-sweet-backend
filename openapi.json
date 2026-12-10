@@ -234,7 +234,7 @@
           "email": { "type": "string" },
           "role": {
             "type": "string",
-            "enum": ["admin", "kitchen", "counter", "dispatcher"]
+            "enum": ["admin", "chef", "attendant", "driver"]
           }
         },
         "required": ["id", "name", "email", "role"]
@@ -257,7 +257,7 @@
               "email": { "type": "string" },
               "role": {
                 "type": "string",
-                "enum": ["admin", "kitchen", "counter", "dispatcher"]
+                "enum": ["admin", "chef", "attendant", "driver"]
               },
               "expiresAt": { "type": "string", "format": "date-time" }
             },
@@ -276,7 +276,7 @@
           "email": { "type": "string" },
           "role": {
             "type": "string",
-            "enum": ["admin", "kitchen", "counter", "dispatcher"]
+            "enum": ["admin", "chef", "attendant", "driver"]
           }
         },
         "required": ["email", "role"]
@@ -799,7 +799,7 @@
           "fulfilmentType": {
             "type": "string",
             "enum": ["pickup", "delivery"],
-            "description": "Pickup at the kitchen, or delivery by our riders."
+            "description": "Pickup at the kitchen, or delivery by our drivers."
           },
           "lines": {
             "type": "array",
@@ -849,7 +849,7 @@
           "fulfilmentType": {
             "type": "string",
             "enum": ["pickup", "delivery"],
-            "description": "Pickup at the kitchen, or delivery by our riders."
+            "description": "Pickup at the kitchen, or delivery by our drivers."
           },
           "items": {
             "type": "array",
@@ -880,7 +880,7 @@
           "fulfilmentType": {
             "type": "string",
             "enum": ["pickup", "delivery"],
-            "description": "Pickup at the kitchen, or delivery by our riders."
+            "description": "Pickup at the kitchen, or delivery by our drivers."
           },
           "scheduledFor": { "type": ["string", "null"], "format": "date-time" },
           "placedAt": { "type": "string", "format": "date-time" },
@@ -983,7 +983,7 @@
           "fulfilmentType": {
             "type": "string",
             "enum": ["pickup", "delivery"],
-            "description": "Pickup at the kitchen, or delivery by our riders."
+            "description": "Pickup at the kitchen, or delivery by our drivers."
           },
           "items": {
             "type": "array",
@@ -1032,7 +1032,7 @@
           "fulfilmentType": {
             "type": "string",
             "enum": ["pickup", "delivery"],
-            "description": "Pickup at the kitchen, or delivery by our riders."
+            "description": "Pickup at the kitchen, or delivery by our drivers."
           },
           "placedAt": { "type": "string", "format": "date-time" },
           "itemCount": { "type": "integer" },
@@ -1114,7 +1114,7 @@
           "fulfilmentType": {
             "type": "string",
             "enum": ["pickup", "delivery"],
-            "description": "Pickup at the kitchen, or delivery by our riders."
+            "description": "Pickup at the kitchen, or delivery by our drivers."
           },
           "receivedAt": {
             "type": ["string", "null"],
@@ -1141,7 +1141,7 @@
                 "required": ["directions"]
               }
             ],
-            "description": "Delivery orders, for dispatcher and admin only."
+            "description": "Delivery orders, for driver and admin only."
           },
           "kitchenNote": { "type": ["string", "null"] },
           "packCount": { "type": "integer" },
@@ -1489,7 +1489,7 @@
     "/api/staff/invites": {
       "post": {
         "tags": ["Staff"],
-        "summary": "Admin: invite an email as kitchen, counter or dispatcher staff (valid 48 h)",
+        "summary": "Admin: invite an email as a chef, attendant or driver (valid 48 h)",
         "security": [{ "staffSession": [] }],
         "requestBody": {
           "required": true,
@@ -3414,7 +3414,7 @@
       "get": {
         "tags": ["Kitchen"],
         "summary": "The staff board: paid orders still in progress",
-        "description": "Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. Any staff role. Phone and address are filled in for dispatcher and admin only.",
+        "description": "Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. Any staff role. Phone and address are filled in for driver and admin only.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3463,7 +3463,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "Accept a paid order and start preparing it (received → preparing)",
-        "description": "Roles: counter, kitchen, admin.",
+        "description": "Roles: attendant, chef, admin.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3533,7 +3533,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "Mark an order ready (preparing → ready)",
-        "description": "Roles: kitchen, admin.",
+        "description": "Roles: chef, admin.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3603,7 +3603,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "Send a delivery order out (ready → out_for_delivery)",
-        "description": "Roles: dispatcher, admin.",
+        "description": "Roles: driver, admin.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3673,7 +3673,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "Mark a delivery order delivered (out_for_delivery → completed)",
-        "description": "Roles: dispatcher, admin.",
+        "description": "Roles: driver, admin.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3743,7 +3743,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "Hand over a pickup order (ready → completed)",
-        "description": "Roles: counter, admin.",
+        "description": "Roles: attendant, admin.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3813,7 +3813,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "Reject a paid order, with a reason (received → rejected)",
-        "description": "Roles: counter, kitchen, admin. A paid web order that is rejected must be refunded in the Paystack dashboard.",
+        "description": "Roles: attendant, chef, admin. A paid web order that is rejected must be refunded in the Paystack dashboard.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {
@@ -3891,7 +3891,7 @@
       "post": {
         "tags": ["Kitchen"],
         "summary": "A delivery that could not be made, with a reason (out_for_delivery → cancelled)",
-        "description": "Roles: dispatcher, admin. For delivery orders only. The order leaves the board; a paid order must be refunded in the Paystack dashboard.",
+        "description": "Roles: driver, admin. For delivery orders only. The order leaves the board; a paid order must be refunded in the Paystack dashboard.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {

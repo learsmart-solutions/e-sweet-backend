@@ -23,7 +23,7 @@ const client = staffClient();
 
 let admin: TestStaff;
 let adminCookie: string;
-const roleCookies: Partial<Record<'kitchen' | 'counter' | 'dispatcher', string>> = {};
+const roleCookies: Partial<Record<'chef' | 'attendant' | 'driver', string>> = {};
 
 const resetCatalog = async () => {
   await conn.client.query('truncate menu_items, categories, store_settings cascade');
@@ -34,7 +34,7 @@ beforeAll(async () => {
   await resetStaffTables(conn.client);
   admin = await makeAdmin(conn.db);
   adminCookie = await signedIn(client, admin);
-  for (const role of ['kitchen', 'counter', 'dispatcher'] as const) {
+  for (const role of ['chef', 'attendant', 'driver'] as const) {
     roleCookies[role] = await signedIn(client, await makeStaff(conn.db, client, role));
   }
 }, 120_000);
@@ -118,13 +118,13 @@ describe('admin routes refuse everyone but admins', () => {
       (
         await client.call('PATCH', `/admin/menu-items/${id}`, {
           body: bad,
-          cookie: roleCookies.kitchen!,
+          cookie: roleCookies.chef!,
         })
       ).status,
     ).toBe(403);
   });
 
-  it.each(['kitchen', 'counter', 'dispatcher'] as const)(
+  it.each(['chef', 'attendant', 'driver'] as const)(
     'answers 403 to a %s user on every route and changes nothing',
     async (role) => {
       const cookie = roleCookies[role]!;

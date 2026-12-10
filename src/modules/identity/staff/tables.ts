@@ -10,8 +10,11 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-/** Staff roles at launch. Riders come later, with the rider app. */
-export const STAFF_ROLES = ['admin', 'kitchen', 'counter', 'dispatcher'] as const;
+/**
+ * Staff roles, named as in the admin app: the chef cooks, the attendant runs the counter and hands
+ * over pickups, the driver delivers.
+ */
+export const STAFF_ROLES = ['admin', 'chef', 'attendant', 'driver'] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 const roleCheck = sql.raw(STAFF_ROLES.map((role) => `'${role}'`).join(', '));
@@ -104,7 +107,7 @@ export const staffVerifications = pgTable(
 // ---- Ours ------------------------------------------------------------------------------------
 
 /** Roles an admin may grant by invite. Admins come only from the admin:create script. */
-export const INVITABLE_ROLES = ['kitchen', 'counter', 'dispatcher'] as const;
+export const INVITABLE_ROLES = ['chef', 'attendant', 'driver'] as const;
 export type InvitableRole = (typeof INVITABLE_ROLES)[number];
 
 const invitableCheck = sql.raw(INVITABLE_ROLES.map((role) => `'${role}'`).join(', '));

@@ -2,7 +2,7 @@ import { z } from '@hono/zod-openapi';
 
 export const FulfilmentTypeSchema = z
   .enum(['pickup', 'delivery'])
-  .openapi({ description: 'Pickup at the kitchen, or delivery by our riders.' });
+  .openapi({ description: 'Pickup at the kitchen, or delivery by our drivers.' });
 
 export const CartLineSchema = z.object({
   menuItemId: z.uuid(),

@@ -31,7 +31,7 @@ import {
 
 let conn: Connection;
 let staff: StaffClient;
-const cookie = {} as Record<'admin' | 'counter' | 'counter2' | 'kitchen' | 'dispatcher', string>;
+const cookie = {} as Record<'admin' | 'attendant' | 'attendant2' | 'chef' | 'driver', string>;
 const staffId = {} as Record<keyof typeof cookie, string>;
 type Who = keyof typeof cookie;
 
@@ -67,10 +67,10 @@ beforeAll(async () => {
   cookie.admin = await signedIn(staff, admin);
   staffId.admin = admin.id;
   for (const [name, role] of [
-    ['counter', 'counter'],
-    ['counter2', 'counter'],
-    ['kitchen', 'kitchen'],
-    ['dispatcher', 'dispatcher'],
+    ['attendant', 'attendant'],
+    ['attendant2', 'attendant'],
+    ['chef', 'chef'],
+    ['driver', 'driver'],
   ] as const) {
     const member = await makeStaff(conn.db, staff, role);
     cookie[name] = await signedIn(staff, member);
@@ -107,7 +107,7 @@ const enter = (who: Who | null, body: object = pickupBody, key: string = randomU
   });
 
 const entered = async (body: object = pickupBody): Promise<Order> => {
-  const res = await enter('counter', body);
+  const res = await enter('attendant', body);
   expect(res.status).toBe(201);
   return (await res.json()) as Order;
 };
@@ -138,7 +138,7 @@ const paymentsOf = (code: string) =>
 
 describe('POST /api/counter/orders', () => {
   it('enters a pickup order priced by the server, awaiting payment, with no name or phone needed', async () => {
-    const res = await enter('counter', { ...pickupBody, totalKobo: 1, packFeeKobo: 0 });
+    const res = await enter('attendant', { ...pickupBody, totalKobo: 1, packFeeKobo: 0 });
     expect(res.status).toBe(201);
     const order = (await res.json()) as Order;
     expect(order).toMatchObject({
@@ -155,7 +155,7 @@ describe('POST /api/counter/orders', () => {
     );
     expect(row).toEqual({
       source: 'walk_in_counter',
-      created_by_staff_id: staffId.counter,
+      created_by_staff_id: staffId.attendant,
       user_id: null,
     });
     const event = await one<{ actor_kind: string; actor_id: string }>(
@@ -163,19 +163,19 @@ describe('POST /api/counter/orders', () => {
        where o.code = $1`,
       [order.code],
     );
-    expect(event).toEqual({ actor_kind: 'staff', actor_id: staffId.counter });
+    expect(event).toEqual({ actor_kind: 'staff', actor_id: staffId.attendant });
   });
 
   it('keeps a name and phone when given, the phone in +234 form, and refuses a bad phone', async () => {
     const named = await entered({ ...pickupBody, customerName: 'Tunde', phone: '08031234567' });
     expect(named).toMatchObject({ customerName: 'Tunde', phone: '+2348031234567' });
-    const bad = await enter('counter', { ...pickupBody, phone: '12345' });
+    const bad = await enter('attendant', { ...pickupBody, phone: '12345' });
     expect(bad.status).toBe(422);
     expect((await errorOf(bad)).code).toBe('INVALID_PHONE');
   });
 
   it('refuses a delivery address: counter orders are pickup only', async () => {
-    const res = await enter('counter', { ...pickupBody, fulfilmentType: 'delivery' });
+    const res = await enter('attendant', { ...pickupBody, fulfilmentType: 'delivery' });
     // Unknown fields are dropped; the order is still pickup.
     expect(res.status).toBe(201);
     expect(((await res.json()) as Order).fulfilmentType).toBe('pickup');
@@ -185,10 +185,10 @@ describe('POST /api/counter/orders', () => {
     await conn.client.query(`update menu_items set sold_out_on = '2026-12-07' where id = $1`, [
       ID.jollof,
     ]);
-    expect((await enter('counter')).status).toBe(409);
+    expect((await enter('attendant')).status).toBe(409);
     await putMenu(conn.client);
     await setStore(conn.client, { paused: true });
-    const paused = await enter('counter');
+    const paused = await enter('attendant');
     expect(paused.status).toBe(409);
     expect((await errorOf(paused)).code).toBe('STORE_CLOSED');
     await setStore(conn.client);
@@ -196,14 +196,14 @@ describe('POST /api/counter/orders', () => {
 
   it('returns the same order for a retry with the same key, and refuses the key with another body', async () => {
     const key = randomUUID();
-    const first = await enter('counter', pickupBody, key);
+    const first = await enter('attendant', pickupBody, key);
     expect(first.status).toBe(201);
-    const again = await enter('counter', pickupBody, key);
+    const again = await enter('attendant', pickupBody, key);
     expect(again.status).toBe(200);
     expect(again.headers.get('Idempotent-Replayed')).toBe('true');
     expect(((await again.json()) as Order).code).toBe(((await first.json()) as Order).code);
 
-    const other = await enter('counter', { items: [{ menuItemId: ID.coke, quantity: 1 }] }, key);
+    const other = await enter('attendant', { items: [{ menuItemId: ID.coke, quantity: 1 }] }, key);
     expect(other.status).toBe(422);
     expect((await errorOf(other)).code).toBe('IDEMPOTENCY_KEY_REUSED');
     expect(await count('select count(*) as n from orders')).toBe(1);
@@ -212,8 +212,8 @@ describe('POST /api/counter/orders', () => {
   it('creates one order for two taps with the same key at the same moment', async () => {
     const key = randomUUID();
     const results = await Promise.all([
-      enter('counter', pickupBody, key),
-      enter('counter', pickupBody, key),
+      enter('attendant', pickupBody, key),
+      enter('attendant', pickupBody, key),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 201]);
     expect(await count('select count(*) as n from orders')).toBe(1);
@@ -221,8 +221,8 @@ describe('POST /api/counter/orders', () => {
 
   it('keeps keys per staff member: the same key from two people makes two orders', async () => {
     const key = randomUUID();
-    expect((await enter('counter', pickupBody, key)).status).toBe(201);
-    expect((await enter('counter2', pickupBody, key)).status).toBe(201);
+    expect((await enter('attendant', pickupBody, key)).status).toBe(201);
+    expect((await enter('attendant2', pickupBody, key)).status).toBe(201);
     expect(await count('select count(*) as n from orders')).toBe(2);
   });
 });
@@ -232,7 +232,7 @@ describe('POST /api/counter/orders', () => {
 describe('POST /api/counter/orders/{code}/confirm-payment', () => {
   it('records the payment, sends the order to the kitchen with a call-out number, and audits it', async () => {
     const { code } = await entered();
-    const res = await confirm('counter', code, { channel: 'card', payerName: 'T. Bello' });
+    const res = await confirm('attendant', code, { channel: 'card', payerName: 'T. Bello' });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ code, status: 'received', callNumber: 1 });
 
@@ -246,7 +246,7 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
       status: 'succeeded',
       channel: 'card',
       amount_kobo: String(PICKUP_TOTAL),
-      confirmed_by_staff_id: staffId.counter,
+      confirmed_by_staff_id: staffId.attendant,
       payer_name: 'T. Bello',
     });
     const audit = await one<{ action: string; actor_id: string; after: Record<string, unknown> }>(
@@ -255,14 +255,14 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
       [code],
     );
     expect(audit).toMatchObject({
-      actor_id: staffId.counter,
+      actor_id: staffId.attendant,
       after: { orderCode: code, channel: 'card', amountKobo: PICKUP_TOTAL },
     });
   });
 
   it('accepts more than the total (several transfers) and records what arrived', async () => {
     const { code } = await entered();
-    const res = await confirm('counter', code, { amountReceivedKobo: PICKUP_TOTAL + MAX_OVER });
+    const res = await confirm('attendant', code, { amountReceivedKobo: PICKUP_TOTAL + MAX_OVER });
     expect(res.status).toBe(200);
     expect(await one('select amount_kobo from payments where provider = $1', ['manual'])).toEqual({
       amount_kobo: String(PICKUP_TOTAL + MAX_OVER),
@@ -272,7 +272,7 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
   it('refuses more than ₦10,000 over the total, a likely slipped zero, and changes nothing', async () => {
     for (const channel of ['bank_transfer', 'card', 'cash']) {
       const { code } = await entered();
-      const res = await confirm('counter', code, {
+      const res = await confirm('attendant', code, {
         channel,
         amountReceivedKobo: PICKUP_TOTAL + MAX_OVER + 1,
       });
@@ -289,7 +289,10 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
   it('takes cash: records the order total, with the tendered amount and change in the audit row', async () => {
     const { code } = await entered();
     // ₦10,000 handed over for a ₦6,300 order: ₦3,700 goes back as change.
-    const res = await confirm('counter', code, { channel: 'cash', amountReceivedKobo: 1_000_000 });
+    const res = await confirm('attendant', code, {
+      channel: 'cash',
+      amountReceivedKobo: 1_000_000,
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ code, status: 'received' });
     expect(
@@ -312,7 +315,7 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
     });
 
     const totals = await staff.call('GET', `/counter/totals?date=${LAGOS_TODAY}`, {
-      cookie: cookie.counter,
+      cookie: cookie.attendant,
     });
     expect((await totals.json()) as unknown).toMatchObject({
       totalKobo: PICKUP_TOTAL,
@@ -322,7 +325,7 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
 
   it('refuses less than the total and changes nothing', async () => {
     const { code } = await entered();
-    const res = await confirm('counter', code, { amountReceivedKobo: PICKUP_TOTAL - 1 });
+    const res = await confirm('attendant', code, { amountReceivedKobo: PICKUP_TOTAL - 1 });
     expect(res.status).toBe(422);
     expect(await errorOf(res)).toMatchObject({
       code: 'AMOUNT_BELOW_TOTAL',
@@ -334,23 +337,23 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
 
   it('refuses a channel other than transfer, card or cash, and a non-integer amount', async () => {
     const { code } = await entered();
-    expect((await confirm('counter', code, { channel: 'ussd' })).status).toBe(422);
-    expect((await confirm('counter', code, { amountReceivedKobo: 6300.5 })).status).toBe(422);
+    expect((await confirm('attendant', code, { channel: 'ussd' })).status).toBe(422);
+    expect((await confirm('attendant', code, { amountReceivedKobo: 6300.5 })).status).toBe(422);
     expect(await paymentsOf(code)).toBe(0);
   });
 
   it('records one payment for a second tap, and for two taps at the same moment', async () => {
     const first = await entered();
-    expect((await confirm('counter', first.code)).status).toBe(200);
-    const again = await confirm('counter', first.code);
+    expect((await confirm('attendant', first.code)).status).toBe(200);
+    const again = await confirm('attendant', first.code);
     expect(again.status).toBe(409);
     expect((await errorOf(again)).code).toBe('ORDER_NOT_PAYABLE');
     expect(await paymentsOf(first.code)).toBe(1);
 
     const second = await entered();
     const results = await Promise.all([
-      confirm('counter', second.code),
-      confirm('counter2', second.code),
+      confirm('attendant', second.code),
+      confirm('attendant2', second.code),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await paymentsOf(second.code)).toBe(1);
@@ -386,16 +389,16 @@ describe('POST /api/counter/orders/{code}/confirm-payment', () => {
 describe('cancel, list and expiry', () => {
   it('cancels an unpaid order with a reason; a paid or cancelled one cannot be cancelled or paid', async () => {
     const { code } = await entered();
-    const noReason = await cancel('counter', code, '  ');
+    const noReason = await cancel('attendant', code, '  ');
     expect(noReason.status).toBe(422);
-    expect((await cancel('counter', code)).status).toBe(200);
+    expect((await cancel('attendant', code)).status).toBe(200);
     expect(await statusOf(code)).toBe('cancelled');
-    expect((await confirm('counter', code)).status).toBe(409);
-    expect((await cancel('counter', code)).status).toBe(409);
+    expect((await confirm('attendant', code)).status).toBe(409);
+    expect((await cancel('attendant', code)).status).toBe(409);
 
     const paid = await entered();
-    await confirm('counter', paid.code);
-    expect((await cancel('counter', paid.code)).status).toBe(409);
+    await confirm('attendant', paid.code);
+    expect((await cancel('attendant', paid.code)).status).toBe(409);
     expect(await statusOf(paid.code)).toBe('received');
   });
 
@@ -403,8 +406,8 @@ describe('cancel, list and expiry', () => {
     const a = await entered();
     const b = await entered();
     const c = await entered();
-    await confirm('counter', b.code);
-    const res = await staff.call('GET', '/counter/orders', { cookie: cookie.counter });
+    await confirm('attendant', b.code);
+    const res = await staff.call('GET', '/counter/orders', { cookie: cookie.attendant });
     expect(res.status).toBe(200);
     const { orders } = (await res.json()) as { orders: Order[] };
     expect(orders.map((o) => o.code)).toEqual([a.code, c.code]);
@@ -425,9 +428,9 @@ describe('cancel, list and expiry', () => {
     expect(await expireUnpaidOrders(conn.db, paystack)).toBe(1);
     expect(await statusOf(code)).toBe('expired');
     expect(await statusOf(late.code)).toBe('awaiting_payment');
-    expect((await confirm('counter', late.code)).status).toBe(200);
+    expect((await confirm('attendant', late.code)).status).toBe(200);
     expect(paystack.verified).toHaveLength(0);
-    expect((await confirm('counter', code)).status).toBe(409);
+    expect((await confirm('attendant', code)).status).toBe(409);
   });
 });
 
@@ -438,9 +441,9 @@ describe('GET /api/counter/totals', () => {
     const a = await entered();
     const b = await entered();
     const c = await entered();
-    await confirm('counter', a.code, { channel: 'bank_transfer' });
-    await confirm('counter2', b.code, { channel: 'card' });
-    await confirm('counter', c.code, { channel: 'card' });
+    await confirm('attendant', a.code, { channel: 'bank_transfer' });
+    await confirm('attendant2', b.code, { channel: 'card' });
+    await confirm('attendant', c.code, { channel: 'card' });
     // 00:30 Lagos on the 8th is still 23:30 UTC on the 7th: it belongs to the 8th.
     await conn.client.query(
       `update payments set paid_at = '2026-12-07T23:30:00Z' where order_id =
@@ -469,19 +472,29 @@ describe('GET /api/counter/totals', () => {
     );
     expect(day.byStaff).toEqual(
       expect.arrayContaining([
-        { staffId: staffId.counter, staffName: 'Test counter', count: 1, totalKobo: PICKUP_TOTAL },
-        { staffId: staffId.counter2, staffName: 'Test counter', count: 1, totalKobo: PICKUP_TOTAL },
+        {
+          staffId: staffId.attendant,
+          staffName: 'Test attendant',
+          count: 1,
+          totalKobo: PICKUP_TOTAL,
+        },
+        {
+          staffId: staffId.attendant2,
+          staffName: 'Test attendant',
+          count: 1,
+          totalKobo: PICKUP_TOTAL,
+        },
       ]),
     );
     const next = await staff.call('GET', '/counter/totals?date=2026-12-08', {
-      cookie: cookie.counter,
+      cookie: cookie.attendant,
     });
     expect(await next.json()).toMatchObject({ count: 1, totalKobo: PICKUP_TOTAL });
   });
 
   it('leaves out Paystack payments made the same day: only counter money is counted', async () => {
     const counter = await entered();
-    await confirm('counter', counter.code);
+    await confirm('attendant', counter.code);
     const web = await entered();
     await conn.client.query(
       `insert into payments (order_id, provider, reference, status, amount_kobo, channel, paid_at)
@@ -513,7 +526,7 @@ describe('GET /api/counter/totals', () => {
 describe('who may do what', () => {
   it('refuses kitchen and dispatch staff everywhere on the counter, and changes nothing', async () => {
     const { code } = await entered();
-    for (const who of ['kitchen', 'dispatcher'] as const) {
+    for (const who of ['chef', 'driver'] as const) {
       expect((await enter(who)).status).toBe(403);
       expect((await confirm(who, code)).status).toBe(403);
       expect((await cancel(who, code)).status).toBe(403);
@@ -534,7 +547,7 @@ describe('who may do what', () => {
     expect((await enter(null)).status).toBe(401);
     expect((await confirm(null, code)).status).toBe(401);
     const forged = await staff.call('POST', `/counter/orders/${code}/confirm-payment`, {
-      cookie: cookie.counter,
+      cookie: cookie.attendant,
       origin: 'https://evil.example',
       body: { channel: 'card', amountReceivedKobo: PICKUP_TOTAL },
     });
