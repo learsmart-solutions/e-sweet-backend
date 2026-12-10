@@ -1130,7 +1130,7 @@
           "customerName": { "type": ["string", "null"] },
           "phone": {
             "type": ["string", "null"],
-            "description": "Dispatcher and admin only."
+            "description": "Admin, the attendant, and the driver who picked it up."
           },
           "address": {
             "allOf": [
@@ -1141,7 +1141,7 @@
                 "required": ["directions"]
               }
             ],
-            "description": "Delivery orders, for driver and admin only."
+            "description": "Delivery orders only: for admin, and for the driver who picked it up."
           },
           "kitchenNote": { "type": ["string", "null"] },
           "packCount": { "type": "integer" },
@@ -3414,7 +3414,7 @@
       "get": {
         "tags": ["Kitchen"],
         "summary": "The staff board: paid orders still in progress",
-        "description": "Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. Any staff role. Phone and address are filled in for driver and admin only.",
+        "description": "Poll with `since` set to the last answer’s version: 304 (no body) while nothing has changed. Any staff role. Contact details by role: admin sees the phone and (on delivery orders) the address; the attendant the phone; a driver both, only on deliveries they picked up; the chef neither. A driver does not see other drivers’ deliveries once they have left.",
         "security": [{ "staffSession": [] }],
         "parameters": [
           {

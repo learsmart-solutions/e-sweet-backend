@@ -40,7 +40,10 @@ let email: FakeEmail;
 let shop: CustomerClient;
 let staff: StaffClient;
 let customer: { cookie: string };
-const cookie = {} as Record<'admin' | 'chef' | 'kitchen2' | 'attendant' | 'driver', string>;
+const cookie = {} as Record<
+  'admin' | 'chef' | 'chef2' | 'attendant' | 'driver' | 'driver2',
+  string
+>;
 const staffId = {} as Record<keyof typeof cookie, string>;
 
 const pickupBody = { ...deliveryBody, fulfilmentType: 'pickup', address: undefined };
@@ -85,9 +88,10 @@ beforeAll(async () => {
   staffId.admin = admin.id;
   for (const [name, role] of [
     ['chef', 'chef'],
-    ['kitchen2', 'chef'],
+    ['chef2', 'chef'],
     ['attendant', 'attendant'],
     ['driver', 'driver'],
+    ['driver2', 'driver'],
   ] as const) {
     const member = await makeStaff(conn.db, staff, role);
     cookie[name] = await signedIn(staff, member);
@@ -212,19 +216,22 @@ describe('GET /api/kitchen/orders', () => {
     expect(Date.parse(order!.receivedAt)).not.toBeNaN();
   });
 
-  it('shows the phone and delivery address only to dispatch and admin', async () => {
+  it('shows contact details by role: admin both, the attendant the phone, chef and drivers neither', async () => {
     await paid();
-    for (const who of ['chef', 'attendant'] as const) {
+    const [forAdmin] = (await boardOf('admin')).orders;
+    expect(forAdmin).toMatchObject({ phone: '+2348031234567', address: { ...ADDRESS } });
+    const [forAttendant] = (await boardOf('attendant')).orders;
+    expect(forAttendant).toMatchObject({ phone: '+2348031234567', address: null });
+    for (const who of ['chef', 'driver'] as const) {
       const [order] = (await boardOf(who)).orders;
       expect(order, who).toMatchObject({ phone: null, address: null });
     }
-    for (const who of ['driver', 'admin'] as const) {
-      const [order] = (await boardOf(who)).orders;
-      expect(order, who).toMatchObject({
-        phone: '+2348031234567',
-        address: { ...ADDRESS },
-      });
-    }
+  });
+
+  it('never shows an address on a pickup order', async () => {
+    await paid(pickupBody);
+    const [order] = (await boardOf('admin')).orders;
+    expect(order).toMatchObject({ phone: '+2348031234567', address: null });
   });
 
   it('answers 304 with no body while nothing has changed, and 200 once something has', async () => {
@@ -321,10 +328,7 @@ describe('kitchen moves', () => {
 
   it('moves an order once when two cooks accept it at the same moment', async () => {
     const code = await paid();
-    const results = await Promise.all([
-      act('chef', code, 'accept'),
-      act('kitchen2', code, 'accept'),
-    ]);
+    const results = await Promise.all([act('chef', code, 'accept'), act('chef2', code, 'accept')]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     const events = await conn.client.query(
       `select count(*)::int as n from order_events where order_id = $1 and to_status = 'preparing'`,
@@ -351,6 +355,57 @@ describe('delivery and pickup moves', () => {
     const delivered = await act('driver', code, 'delivered');
     expect(delivered.status).toBe(200);
     expect(await delivered.json()).toMatchObject({ code, status: 'completed' });
+  });
+
+  it('the driver who picks a delivery up owns it: sees its contact details, others do not', async () => {
+    const code = await readyOrder();
+    const ready = (await boardOf('driver')).orders.find((o) => o.code === code);
+    expect(ready).toMatchObject({ status: 'ready', phone: null, address: null });
+
+    expect((await act('driver', code, 'out-for-delivery')).status).toBe(200);
+    const assigned = await conn.client.query(
+      'select assigned_rider_id from orders where code = $1',
+      [code],
+    );
+    expect(assigned.rows[0]).toEqual({ assigned_rider_id: staffId.driver });
+
+    const mine = (await boardOf('driver')).orders.find((o) => o.code === code);
+    expect(mine).toMatchObject({ phone: '+2348031234567', address: { ...ADDRESS } });
+    expect((await boardOf('driver2')).orders.map((o) => o.code)).not.toContain(code);
+    // The kitchen still sees it go out, without contact details.
+    expect((await boardOf('chef')).orders.find((o) => o.code === code)).toMatchObject({
+      phone: null,
+    });
+  });
+
+  it("refuses another driver's delivered or failed delivery; admin can finish it", async () => {
+    const code = await readyOrder();
+    expect((await act('driver', code, 'out-for-delivery')).status).toBe(200);
+    for (const [action, body] of [
+      ['delivered', undefined],
+      ['delivery-failed', { reason: 'x' }],
+    ] as const) {
+      const res = await act('driver2', code, action, body);
+      expect(res.status, action).toBe(403);
+      expect((await errorOf(res)).code).toBe('FORBIDDEN');
+    }
+    expect(await statusOf(code)).toBe('out_for_delivery');
+    expect((await act('admin', code, 'delivered')).status).toBe(200);
+    expect(await statusOf(code)).toBe('completed');
+  });
+
+  it('gives a delivery to one driver when two pick it up at the same moment', async () => {
+    const code = await readyOrder();
+    const [a, b] = await Promise.all([
+      act('driver', code, 'out-for-delivery'),
+      act('driver2', code, 'out-for-delivery'),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? staffId.driver : staffId.driver2;
+    const row = await conn.client.query('select assigned_rider_id from orders where code = $1', [
+      code,
+    ]);
+    expect(row.rows[0]).toEqual({ assigned_rider_id: winner });
   });
 
   it('the counter sends an order to the kitchen and hands it over when collected', async () => {

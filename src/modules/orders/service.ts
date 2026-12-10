@@ -200,6 +200,14 @@ export const createWebOrder = async (
   }
 };
 
+export type TransitionOptions = {
+  reason?: string;
+  /** The status, or statuses, the caller's move starts from. */
+  from?: OrderStatus | readonly OrderStatus[];
+  /** Sending a delivery out: the staff member who picked it up owns it. */
+  assignDriver?: string;
+};
+
 /**
  * The only way an order's status changes. A conditional update (WHERE status = the current one)
  * plus the stage timestamp, an order_events row and the order feed version, all in the caller's
@@ -212,7 +220,7 @@ export const transition = async (
   orderId: string,
   to: OrderStatus,
   actor: OrderActor,
-  options: { reason?: string; from?: OrderStatus | readonly OrderStatus[] } = {},
+  options: TransitionOptions = {},
 ): Promise<{ from: OrderStatus; to: OrderStatus }> => {
   // Only a cancel or reject keeps a reason: on any other move it would land in close_reason of an
   // order that is still open.
@@ -232,7 +240,17 @@ export const transition = async (
   if (!canMove(from, to, order.fulfilmentType) || to === 'awaiting_payment') {
     throw new AppError('INVALID_STATE_TRANSITION');
   }
-  const moved = await moveOrderStatus(tx, orderId, from, to as StampedStatus, reason);
+  if (options.assignDriver !== undefined && to !== 'out_for_delivery') {
+    throw new Error('transition: assignDriver is only for out_for_delivery');
+  }
+  const moved = await moveOrderStatus(
+    tx,
+    orderId,
+    from,
+    to as StampedStatus,
+    reason,
+    options.assignDriver ?? null,
+  );
   if (!moved) throw new AppError('INVALID_STATE_TRANSITION');
   // Paid: the order reaches the kitchen and gets the number they will call out.
   const callNumber = to === 'received' ? await assignDailyNumber(tx, orderId) : order.dailyNumber;
@@ -375,7 +393,7 @@ export const transitionByCode = async (
   code: string,
   to: OrderStatus,
   actor: OrderActor,
-  options: { reason?: string; from?: OrderStatus | readonly OrderStatus[] } = {},
+  options: TransitionOptions = {},
 ): Promise<{ from: OrderStatus; to: OrderStatus }> => {
   const order = await findOrderByCode(tx, code);
   if (!order) throw new AppError('NOT_FOUND');
@@ -398,6 +416,8 @@ export type BoardEntry = {
   address: { street: string; area: string; state: string; directions: string | null } | null;
   kitchenNote: string | null;
   packCount: number;
+  /** The driver who picked it up, once it is out for delivery. */
+  assignedDriverId: string | null;
   items: { name: string; quantity: number }[];
 };
 
@@ -427,6 +447,7 @@ const toBoardEntry = (row: OrderRow, items: { name: string; quantity: number }[]
       : null,
   kitchenNote: row.kitchenNote,
   packCount: row.packCount,
+  assignedDriverId: row.assignedDriverId,
   items,
 });
 

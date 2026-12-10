@@ -16,8 +16,8 @@ export const BoardQuery = z.object({
 });
 
 /**
- * An order on the staff board. The customer's phone and delivery address are filled in only for
- * driver and admin; other roles get null.
+ * An order on the staff board. The customer's phone and delivery address are filled in by role
+ * (see getBoard in service.ts); otherwise null.
  */
 export const BoardOrderSchema = z
   .object({
@@ -34,10 +34,15 @@ export const BoardOrderSchema = z
     readyAt: z.iso.datetime().nullable(),
     outForDeliveryAt: z.iso.datetime().nullable(),
     customerName: z.string().nullable(),
-    phone: z.string().nullable().openapi({ description: 'Dispatcher and admin only.' }),
+    phone: z
+      .string()
+      .nullable()
+      .openapi({ description: 'Admin, the attendant, and the driver who picked it up.' }),
     address: DeliveryAddressSchema.extend({ directions: z.string().nullable() })
       .nullable()
-      .openapi({ description: 'Delivery orders, for driver and admin only.' }),
+      .openapi({
+        description: 'Delivery orders only: for admin, and for the driver who picked it up.',
+      }),
     kitchenNote: z.string().nullable(),
     packCount: z.number().int(),
     items: z.array(z.object({ name: z.string(), quantity: z.number().int() })),
