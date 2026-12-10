@@ -3965,6 +3965,84 @@
         }
       }
     },
+    "/api/kitchen/orders/{code}/cancel": {
+      "post": {
+        "tags": ["Kitchen"],
+        "summary": "Cancel an order being prepared or ready, with a reason (preparing | ready → cancelled)",
+        "description": "Roles: attendant, chef, admin. The order leaves the board. Before the kitchen accepts it, reject instead; once it is out for delivery, use delivery-failed. A paid order must be refunded in the Paystack dashboard.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MoveReasonRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved; the order as it is now.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardOrder" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not this role’s move, or not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the order is not where this move starts (already moved, unpaid, or a pickup/delivery mismatch).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code or reason).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orders/{code}/pay": {
       "post": {
         "tags": ["Payments"],

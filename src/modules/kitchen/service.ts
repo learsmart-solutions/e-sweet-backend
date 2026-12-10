@@ -25,7 +25,13 @@ export const BOARD_ACTIONS = {
   delivered: { from: 'out_for_delivery', to: 'completed' },
   collected: { from: 'ready', to: 'completed' },
   'delivery-failed': { from: 'out_for_delivery', to: 'cancelled' },
-} as const satisfies Record<string, { from: OrderStatus; to: OrderStatus }>;
+  // Staff cancel an order they can't finish. Before acceptance it is a reject; once out, a failed
+  // delivery.
+  cancel: { from: ['preparing', 'ready'], to: 'cancelled' },
+} as const satisfies Record<
+  string,
+  { from: OrderStatus | readonly OrderStatus[]; to: OrderStatus }
+>;
 export type BoardAction = keyof typeof BOARD_ACTIONS;
 
 /** Roles that deliver, and so see the customer's phone and address. */
