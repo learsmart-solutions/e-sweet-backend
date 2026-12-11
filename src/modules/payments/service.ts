@@ -181,8 +181,9 @@ export type CheckoutStart = { authorizationUrl: string; reference: string };
 /**
  * Starts (or returns) the Paystack checkout for the customer's order. The attempt and its reference
  * are committed before Paystack is called, so a webhook that beats the answer still finds them;
- * no transaction is open while Paystack is called. `siteOrigin` is where Paystack sends the
- * customer back: the origin the request came from, already checked by csrf().
+ * no transaction is open while Paystack is called. Paystack sends the customer back to the order's
+ * page, /settings/orders/{code}, on `siteOrigin`: the origin the request came from, already checked
+ * by csrf().
  */
 export const startCheckout = async (
   db: Db,
@@ -244,7 +245,7 @@ export const startCheckout = async (
       email: customer.email,
       amountKobo: order.totalKobo,
       reference,
-      callbackUrl: `${siteOrigin}/orders/${encodeURIComponent(order.code)}`,
+      callbackUrl: `${siteOrigin}/settings/orders/${encodeURIComponent(order.code)}`,
       metadata: { orderCode: order.code },
     });
   } catch {

@@ -23,7 +23,7 @@ const request = {
   email: 'someone@esweet.test',
   amountKobo: 730000,
   reference: 'ESP-0f8e2c1a-1111-4222-8333-444455556666',
-  callbackUrl: 'https://esweet.test/orders/ES-123456',
+  callbackUrl: 'https://esweet.test/settings/orders/ES-123456',
   metadata: { orderCode: 'ES-123456' },
 };
 

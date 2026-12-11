@@ -195,9 +195,8 @@ describe('POST /api/orders/{code}/pay', () => {
       metadata: { orderCode: who.code },
     });
     expect(sent.reference).toMatch(/^[A-Za-z0-9-]{8,100}$/);
-    // Paystack sends the customer back to the site they paid from.
-    expect(new URL(sent.callbackUrl).origin).toBe(ORIGIN);
-    expect(sent.callbackUrl).toContain(who.code);
+    // Paystack sends the customer back to the order's page on the site they paid from.
+    expect(sent.callbackUrl).toBe(`${ORIGIN}/settings/orders/${who.code}`);
     expect(body.authorizationUrl).toBe(`https://checkout.paystack.test/${body.reference}`);
 
     expect(await paymentsOf(who.code)).toMatchObject([
