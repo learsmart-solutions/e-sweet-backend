@@ -56,7 +56,7 @@
       },
     },
     "production": {
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<HYPERDRIVE_ID_PRODUCTION>" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "82805c37b7c841669ebe102847f41069" }],
       "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "PAYSTACK_SECRET_KEY"] },
       "vars": {
         "APP_ENV": "production",
