@@ -10,6 +10,7 @@ import {
   type NotificationSender,
 } from '../modules/notifications';
 import { cleanUpIdempotencyKeys } from '../modules/orders';
+import { queueOwnerDailyReport } from '../modules/reporting';
 import {
   expireUnpaidOrders,
   retryWebhookEvents,
@@ -19,6 +20,7 @@ import {
 import {
   alertConfigOf,
   databaseUrlOf,
+  ownerReportEmailsOf,
   paystackSecretKeyOf,
   resendConfigOf,
 } from '../shared/config';
@@ -27,6 +29,7 @@ import { PaystackApi } from '../adapters/paystack/paystack';
 import { createRequestDb, type Db } from '../shared/db';
 import { errorFacts } from '../shared/errors';
 import { logger } from '../shared/logger';
+import { systemClock } from '../shared/time';
 
 /** Every day at 02:30 UTC (03:30 in Lagos), when the kitchen is closed. Also in wrangler.jsonc. */
 export const DAILY_CRON = '30 2 * * *';
@@ -39,8 +42,29 @@ export const NOTIFICATIONS_CRON = '* * * * *';
 /** What a job may use besides the database. Built lazily: a job that needs none reads no secret. */
 export type JobDeps = {
   paystack: () => PaystackGateway;
-  /** The sender, where payment alerts go (ALERT_EMAIL), and their subject tag outside production. */
-  email: () => { sender: NotificationSender; alertEmail: string; subjectTag: string };
+  /**
+   * The sender, where payment alerts go (ALERT_EMAIL), the owners' addresses for the daily report
+   * (OWNER_REPORT_EMAIL), and the subject tag for messages to the business outside production.
+   */
+  email: () => {
+    sender: NotificationSender;
+    alertEmail: string;
+    ownerReportEmails: readonly string[];
+    subjectTag: string;
+  };
+};
+
+/**
+ * The owners' addresses, or none if OWNER_REPORT_EMAIL is missing or wrong: then the daily report
+ * is skipped (and this logs an error), but customer emails and payment alerts still go.
+ */
+const ownerEmailsOrNone = (env: unknown): readonly string[] => {
+  try {
+    return ownerReportEmailsOf(env);
+  } catch (error) {
+    logger.error({ event: 'config_invalid', ...errorFacts(error) });
+    return [];
+  }
 };
 
 type Job = { name: string; run: (db: Db, deps: JobDeps) => Promise<number> };
@@ -52,6 +76,7 @@ const JOBS: Record<string, readonly Job[]> = {
     { name: 'clean_up_expired_codes', run: cleanUpExpiredCodes },
     { name: 'clean_up_idempotency_keys', run: cleanUpIdempotencyKeys },
     { name: 'clean_up_outbox', run: cleanUpOutbox },
+    { name: 'queue_owner_daily_report', run: (db) => queueOwnerDailyReport(db, systemClock) },
   ],
   [PAYMENTS_CRON]: [
     // Retry first: a stored, paid event must pay its order before the sweeper considers expiring it.
@@ -62,10 +87,11 @@ const JOBS: Record<string, readonly Job[]> = {
     {
       name: 'send_notifications',
       run: (db, deps) => {
-        const { sender, alertEmail, subjectTag } = deps.email();
+        const { sender, alertEmail, ownerReportEmails, subjectTag } = deps.email();
         return sendDueNotifications(db, sender, {
           customerEmail: customerEmailOf,
           alertEmail,
+          ownerReportEmails,
           paymentOf: succeededPaymentOf,
           subjectTag,
         });
@@ -96,7 +122,11 @@ export const runScheduled = async (
       deps.email ??
       (() => {
         const config = resendConfigOf(env);
-        return { sender: new ResendEmailSender(config), ...alertConfigOf(env) };
+        return {
+          sender: new ResendEmailSender(config),
+          ...alertConfigOf(env),
+          ownerReportEmails: ownerEmailsOrNone(env),
+        };
       }),
   };
   let failed: unknown;

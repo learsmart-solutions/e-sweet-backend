@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ConfigError,
   alertConfigOf,
+  ownerReportEmailsOf,
   appEnvOf,
   authSecretOf,
   databaseUrlOf,
@@ -167,6 +168,31 @@ describe('alertConfigOf', () => {
     ] as const) {
       const error = failure(() => alertConfigOf({ ALERT_EMAIL: value, APP_ENV: 'staging' }));
       expect(error.key).toBe('ALERT_EMAIL');
+      expect(error.problem).toBe(problem);
+    }
+  });
+});
+
+describe('ownerReportEmailsOf', () => {
+  it('reads OWNER_REPORT_EMAIL as a comma-separated list, trimming spaces', () => {
+    expect(ownerReportEmailsOf({ OWNER_REPORT_EMAIL: 'owner@esweet.test' })).toEqual([
+      'owner@esweet.test',
+    ]);
+    expect(
+      ownerReportEmailsOf({ OWNER_REPORT_EMAIL: ' owner@esweet.test, partner@esweet.test ,' }),
+    ).toEqual(['owner@esweet.test', 'partner@esweet.test']);
+  });
+
+  it('names OWNER_REPORT_EMAIL when it is missing, empty, not a string or not addresses', () => {
+    for (const [value, problem] of [
+      [undefined, 'missing'],
+      ['', 'missing'],
+      [' , ', 'missing'],
+      [42, 'invalid'],
+      ['owner@esweet.test, not-an-address', 'invalid'],
+    ] as const) {
+      const error = failure(() => ownerReportEmailsOf({ OWNER_REPORT_EMAIL: value }));
+      expect(error.key).toBe('OWNER_REPORT_EMAIL');
       expect(error.problem).toBe(problem);
     }
   });

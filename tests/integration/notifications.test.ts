@@ -133,6 +133,7 @@ const send = (on: Connection = conn, subjectTag = '') =>
   sendDueNotifications(on.db, sender, {
     customerEmail: customerEmailOf,
     alertEmail: SUPPORT,
+    ownerReportEmails: [],
     paymentOf: succeededPaymentOf,
     subjectTag,
   });

@@ -120,6 +120,13 @@
       "when": 1797490589896,
       "tag": "0016_plate_options",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797525270665,
+      "tag": "0017_owner_daily_report",
+      "breakpoints": true
     }
   ]
 }

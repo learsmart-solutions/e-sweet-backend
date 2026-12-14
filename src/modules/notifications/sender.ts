@@ -3,7 +3,8 @@
  * implements it, and tests use a fake. Never called inside a transaction.
  */
 export type OutgoingEmail = {
-  to: string;
+  /** One address, or several for a message to the business (e.g. the owners' daily report). */
+  to: string | readonly string[];
   subject: string;
   text: string;
   /** The same for every try of one message, so the provider can drop a repeat. */

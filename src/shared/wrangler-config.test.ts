@@ -24,6 +24,7 @@ const SOURCES = {
   EMAIL_FROM: 'var',
   EMAIL_REPLY_TO: 'var',
   ALERT_EMAIL: 'var',
+  OWNER_REPORT_EMAIL: 'var',
   PAYSTACK_SECRET_KEY: 'secret',
 } as const satisfies Record<ConfigKey, 'var' | 'secret' | 'binding'>;
 
