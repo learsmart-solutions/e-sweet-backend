@@ -1199,7 +1199,7 @@
           "authorizationUrl": {
             "type": "string",
             "format": "uri",
-            "description": "Send the customer here to pay. Paystack sends them back to /orders/{code}."
+            "description": "Send the customer here to pay. Paystack sends them back to /settings/orders/{code} on the site."
           },
           "reference": {
             "type": "string",

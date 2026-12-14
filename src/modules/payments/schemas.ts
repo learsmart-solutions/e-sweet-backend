@@ -12,7 +12,8 @@ export const PayOrderParam = z.object({
 export const CheckoutSchema = z
   .object({
     authorizationUrl: z.url().openapi({
-      description: 'Send the customer here to pay. Paystack sends them back to /orders/{code}.',
+      description:
+        'Send the customer here to pay. Paystack sends them back to /settings/orders/{code} on the site.',
     }),
     reference: z.string().openapi({ example: 'ESP-0f8e2c1a-1111-4222-8333-444455556666' }),
   })
