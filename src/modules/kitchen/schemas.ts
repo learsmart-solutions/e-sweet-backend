@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi';
 import { FulfilmentTypeSchema } from '../checkout';
-import { DeliveryAddressSchema, ORDER_SOURCES, OrderStatusSchema } from '../orders';
+import { DeliveryAddressSchema, ORDER_SOURCES, OrderSchema, OrderStatusSchema } from '../orders';
+import { PAYMENT_PROVIDERS } from '../payments';
 
 export const BoardQuery = z.object({
   since: z.coerce
@@ -66,3 +67,53 @@ export type Board = z.infer<typeof BoardSchema>;
 export const ReasonBody = z
   .object({ reason: z.string().trim().min(1, 'Give a reason.').max(300) })
   .openapi('MoveReasonRequest');
+
+/**
+ * A paid order as staff print or show it on a receipt: the order exactly as it was placed and
+ * priced (never re-priced), how it was paid, and who served it.
+ */
+export const ReceiptSchema = OrderSchema.extend({
+  source: z.enum(ORDER_SOURCES),
+  paidAt: z.iso.datetime().nullable().openapi({
+    description: 'When the payment succeeded (else when the order was received).',
+  }),
+  payment: z
+    .object({
+      provider: z.enum(PAYMENT_PROVIDERS),
+      channel: z
+        .string()
+        .nullable()
+        .openapi({
+          description:
+            'Paystack’s channel (card, bank_transfer, ussd, …), or at the counter bank_transfer, ' +
+            'card or cash.',
+          example: 'card',
+        }),
+      reference: z.string().nullable().openapi({
+        description: 'The Paystack reference; null for a counter payment.',
+      }),
+      cardLast4: z.string().nullable().openapi({
+        description: 'Always null for now: card details from Paystack are not stored.',
+      }),
+      amountReceivedKobo: z
+        .number()
+        .int()
+        .nullable()
+        .openapi({
+          description:
+            'Counter payments: for cash, what the customer handed over (the change is this minus ' +
+            'totalKobo); for a transfer or card, what arrived. Null for Paystack.',
+        }),
+    })
+    .nullable()
+    .openapi({ description: 'Null when no payment row is recorded for the order.' }),
+  servedBy: z
+    .object({ name: z.string() })
+    .nullable()
+    .openapi({
+      description:
+        'The staff member who confirmed the counter payment; else who entered the order; else ' +
+        'who accepted it into the kitchen. Null for none.',
+    }),
+}).openapi('Receipt');
+export type Receipt = z.infer<typeof ReceiptSchema>;

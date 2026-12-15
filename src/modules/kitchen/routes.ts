@@ -5,8 +5,8 @@ import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../http/o
 import { noStore, requireRole, requireStaff, type Staff, type StaffRole } from '../identity';
 import { OrderCodeParam } from '../orders';
 import { AppError } from '../../shared/errors';
-import { BoardOrderSchema, BoardQuery, BoardSchema, ReasonBody } from './schemas';
-import { getBoard, moveOrder, type BoardAction } from './service';
+import { BoardOrderSchema, BoardQuery, BoardSchema, ReasonBody, ReceiptSchema } from './schemas';
+import { getBoard, getReceipt, moveOrder, type BoardAction } from './service';
 
 const staffAuth = [{ staffSession: [] }];
 const json = <T>(schema: T, description: string) => ({
@@ -68,6 +68,27 @@ const boardRoute = createRoute({
     304: { description: 'Nothing has changed since `since`.' },
     401: errorResponse('UNAUTHENTICATED'),
     422: errorResponse('VALIDATION_ERROR (field since).'),
+  },
+});
+
+const receiptRoute = createRoute({
+  method: 'get',
+  path: '/kitchen/orders/{code}/receipt',
+  tags: ['Kitchen'],
+  summary: 'The receipt for a paid order, web or walk-in, to print or show',
+  description:
+    'Roles: attendant, admin. The order as it was placed and priced, how it was paid and who ' +
+    'served it; phone and address included (the receipt goes to the customer). A paid order ' +
+    'later rejected or cancelled still has a receipt: its status says so.',
+  security: staffAuth,
+  middleware: [noStore(), requireStaff(), requireRole('attendant', 'admin')] as const,
+  request: { params: OrderCodeParam },
+  responses: {
+    200: json(ReceiptSchema, 'The receipt.'),
+    401: errorResponse('UNAUTHENTICATED'),
+    403: errorResponse('FORBIDDEN: not attendant or admin.'),
+    404: errorResponse('NOT_FOUND: no such order, or it was never paid.'),
+    422: errorResponse('VALIDATION_ERROR (field code).'),
   },
 });
 
@@ -133,6 +154,10 @@ export const kitchenRoutes = () => {
     if (!board) return c.body(null, 304);
     return c.json(board, 200);
   });
+
+  routes.openapi(receiptRoute, async (c) =>
+    c.json(await getReceipt(await c.var.getDb(), c.req.valid('param').code), 200),
+  );
 
   for (const action of MOVES) {
     routes.openapi(moveRoute(action), async (c) =>
