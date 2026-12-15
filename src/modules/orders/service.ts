@@ -29,6 +29,7 @@ import {
   listUnpaidOrderIds,
   moveOrderStatus,
   readFeedVersion,
+  type OrderEventRow,
   type OrderRow,
   type StampedStatus,
 } from './repo';
@@ -332,9 +333,13 @@ const customerMessage = (row: OrderRow): string | null => {
   return null;
 };
 
-const orderView = async (db: Executor, row: OrderRow): Promise<OrderView> => {
+const orderView = async (
+  db: Executor,
+  row: OrderRow,
+  loadedEvents?: OrderEventRow[],
+): Promise<OrderView> => {
   const items = await listOrderItems(db, row.id);
-  const events = await listOrderEvents(db, row.id);
+  const events = loadedEvents ?? (await listOrderEvents(db, row.id));
   return {
     code: row.code,
     callNumber: row.dailyNumber,
@@ -382,6 +387,43 @@ export const getCustomerOrder = async (
   const row = await findCustomerOrderByCode(db, customerId, code);
   if (!row) throw new AppError('NOT_FOUND');
   return orderView(db, row);
+};
+
+/** A paid order as a receipt needs it: the customer's view plus who handled it. */
+export type ReceiptOrder = {
+  id: string;
+  order: OrderView;
+  source: OrderSource;
+  /** When it was paid and reached the kitchen. */
+  receivedAt: Date;
+  /** The staff member who entered it at the counter; null for web orders. */
+  createdByStaffId: string | null;
+  /** The staff member who accepted it into the kitchen (received → preparing), if staff did. */
+  acceptedByStaffId: string | null;
+};
+
+/**
+ * Any order by code (web or counter) that was paid, for a staff receipt; undefined for an unknown
+ * code or an order never paid (awaiting payment, expired, or cancelled before payment). A paid
+ * order later rejected or cancelled is still returned: its status says so.
+ */
+export const findPaidOrderForReceipt = async (
+  db: Executor,
+  code: string,
+): Promise<ReceiptOrder | undefined> => {
+  const row = await findOrderByCode(db, code);
+  // received_at is set exactly when an order is paid (orders_received_at_chk) and never cleared.
+  if (!row || row.receivedAt === null) return undefined;
+  const events = await listOrderEvents(db, row.id);
+  const accepted = events.find((event) => event.toStatus === 'preparing');
+  return {
+    id: row.id,
+    order: await orderView(db, row, events),
+    source: row.source,
+    receivedAt: row.receivedAt,
+    createdByStaffId: row.createdByStaffId,
+    acceptedByStaffId: accepted?.actorKind === 'staff' ? accepted.actorId : null,
+  };
 };
 
 /** The customer's 50 most recent orders, newest first. */

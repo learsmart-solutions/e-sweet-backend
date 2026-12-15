@@ -9,6 +9,9 @@ export { paymentRoutes } from './routes';
 export {
   UNPAID_ORDER_MINUTES,
   expireUnpaidOrders,
+  receiptPaymentOf,
   retryWebhookEvents,
   succeededPaymentOf,
+  type ReceiptPayment,
 } from './service';
+export { PAYMENT_PROVIDERS, type PaymentProvider } from './tables';

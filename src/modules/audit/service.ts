@@ -1,4 +1,5 @@
-import type { Tx } from '../../shared/tx';
+import { and, desc, eq } from 'drizzle-orm';
+import type { Executor, Tx } from '../../shared/tx';
 import { auditLog } from './tables';
 
 /** Stored in place of a personal value (name, email, phone, address), at any depth. */
@@ -71,4 +72,34 @@ export const record = async (tx: Tx, entry: AuditEntry): Promise<void> => {
     after: entry.after ? redact(entry.after, entry.keep) : null,
     requestId: entry.requestId ?? null,
   });
+};
+
+/**
+ * What the latest row for this action on this entity recorded as `after` (personal values already
+ * redacted), or undefined when there is none. For reading back a fact only the audit row keeps,
+ * e.g. the cash a customer handed over at the counter.
+ */
+export const latestAfter = async (
+  exec: Executor,
+  action: string,
+  entity: { type: string; id: string },
+): Promise<Record<string, unknown> | undefined> => {
+  const row = (
+    await exec
+      .select({ after: auditLog.after })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.entityType, entity.type),
+          eq(auditLog.entityId, entity.id),
+          eq(auditLog.action, action),
+        ),
+      )
+      .orderBy(desc(auditLog.at), desc(auditLog.id))
+      .limit(1)
+  )[0];
+  const after = row?.after;
+  return after !== null && typeof after === 'object' && !Array.isArray(after)
+    ? (after as Record<string, unknown>)
+    : undefined;
 };

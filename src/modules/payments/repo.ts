@@ -248,6 +248,34 @@ export const findSucceededPayment = async (
       .limit(1)
   )[0];
 
+/** The first succeeded payment of an order, with what a receipt shows, or undefined. */
+export const findPaymentForReceipt = async (
+  exec: Executor,
+  orderId: string,
+): Promise<
+  | Pick<
+      PaymentRow,
+      'id' | 'provider' | 'channel' | 'reference' | 'amountKobo' | 'paidAt' | 'confirmedByStaffId'
+    >
+  | undefined
+> =>
+  (
+    await exec
+      .select({
+        id: payments.id,
+        provider: payments.provider,
+        channel: payments.channel,
+        reference: payments.reference,
+        amountKobo: payments.amountKobo,
+        paidAt: payments.paidAt,
+        confirmedByStaffId: payments.confirmedByStaffId,
+      })
+      .from(payments)
+      .where(and(eq(payments.orderId, orderId), eq(payments.status, 'succeeded')))
+      .orderBy(asc(payments.paidAt), asc(payments.id))
+      .limit(1)
+  )[0];
+
 export type ManualPaymentValues = {
   orderId: string;
   amountKobo: number;

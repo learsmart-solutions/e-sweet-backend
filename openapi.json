@@ -1186,6 +1186,60 @@
           "items"
         ]
       },
+      "Receipt": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Order" },
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": ["web", "walk_in_counter"]
+              },
+              "paidAt": {
+                "type": ["string", "null"],
+                "format": "date-time",
+                "description": "When the payment succeeded (else when the order was received)."
+              },
+              "payment": {
+                "type": ["object", "null"],
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": ["paystack", "manual"]
+                  },
+                  "channel": {
+                    "type": ["string", "null"],
+                    "description": "Paystack’s channel (card, bank_transfer, ussd, …), or at the counter bank_transfer, card or cash.",
+                    "example": "card"
+                  },
+                  "reference": {
+                    "type": ["string", "null"],
+                    "description": "The Paystack reference; null for a counter payment."
+                  },
+                  "cardLast4": {
+                    "type": ["string", "null"],
+                    "description": "Always null for now: card details from Paystack are not stored."
+                  },
+                  "amountReceivedKobo": {
+                    "type": ["integer", "null"],
+                    "description": "Counter payments: for cash, what the customer handed over (the change is this minus totalKobo); for a transfer or card, what arrived. Null for Paystack."
+                  }
+                },
+                "required": ["provider", "channel", "reference", "cardLast4", "amountReceivedKobo"],
+                "description": "Null when no payment row is recorded for the order."
+              },
+              "servedBy": {
+                "type": ["object", "null"],
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"],
+                "description": "The staff member who confirmed the counter payment; else who entered the order; else who accepted it into the kitchen. Null for none."
+              }
+            },
+            "required": ["source", "paidAt", "payment", "servedBy"]
+          }
+        ]
+      },
       "MoveReasonRequest": {
         "type": "object",
         "properties": {
@@ -3461,6 +3515,68 @@
           },
           "422": {
             "description": "VALIDATION_ERROR (field since).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kitchen/orders/{code}/receipt": {
+      "get": {
+        "tags": ["Kitchen"],
+        "summary": "The receipt for a paid order, web or walk-in, to print or show",
+        "description": "Roles: attendant, admin. The order as it was placed and priced, how it was paid and who served it; phone and address included (the receipt goes to the customer). A paid order later rejected or cancelled still has a receipt: its status says so.",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^ES-[0-9]{6}$",
+              "example": "ES-123456"
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Receipt" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not attendant or admin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such order, or it was never paid.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (field code).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

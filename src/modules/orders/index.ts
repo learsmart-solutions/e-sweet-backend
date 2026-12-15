@@ -12,6 +12,7 @@ export {
   findCustomerOrderForPayment,
   getCounterOrder,
   findOrderForPayment,
+  findPaidOrderForReceipt,
   getCustomerOrder,
   listBoard,
   listCustomerOrders,
@@ -24,6 +25,7 @@ export {
   type CounterStaff,
   type OrderActor,
   type PayableOrder,
+  type ReceiptOrder,
 } from './service';
 export {
   CancelOrderBody,

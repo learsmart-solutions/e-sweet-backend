@@ -1,15 +1,17 @@
-import type { Staff } from '../identity';
+import { staffNames, type Staff } from '../identity';
 import {
   boardEntryByCode,
   boardVersion,
+  findPaidOrderForReceipt,
   listBoard,
   transitionByCode,
   type BoardEntry,
   type OrderStatus,
 } from '../orders';
+import { receiptPaymentOf } from '../payments';
 import { AppError } from '../../shared/errors';
 import { withTx, type Executor } from '../../shared/tx';
-import type { Board, BoardOrder } from './schemas';
+import type { Board, BoardOrder, Receipt } from './schemas';
 
 /**
  * Each move staff make from the board, with the one status it starts from. A tap on a stale
@@ -135,4 +137,41 @@ export const moveOrder = async (
   const entry = await boardEntryByCode(db, code);
   if (!entry) throw new AppError('NOT_FOUND');
   return toBoardOrder(entry, staff);
+};
+
+/**
+ * The receipt for a paid order, web or counter, as admin and the attendant print or show it.
+ * NOT_FOUND for an unknown code or an order never paid; a paid order later rejected or cancelled
+ * still has one (its status says so). Amounts are the order's own, never re-priced. Phone and
+ * address are always included: the receipt is handed to the customer.
+ */
+export const getReceipt = async (db: Executor, code: string): Promise<Receipt> => {
+  const found = await findPaidOrderForReceipt(db, code);
+  if (!found) throw new AppError('NOT_FOUND');
+  const payment = await receiptPaymentOf(db, found.id);
+
+  // Who served: who took the counter money, else who entered the order, else who accepted it.
+  const candidates = [
+    payment?.confirmedByStaffId,
+    found.createdByStaffId,
+    found.acceptedByStaffId,
+  ].filter((id): id is string => typeof id === 'string');
+  const names = await staffNames(db, candidates);
+  const servedById = candidates.find((id) => names.has(id));
+
+  return {
+    ...found.order,
+    source: found.source,
+    paidAt: (payment?.paidAt ?? found.receivedAt).toISOString(),
+    payment: payment
+      ? {
+          provider: payment.provider,
+          channel: payment.channel,
+          reference: payment.reference,
+          cardLast4: payment.cardLast4,
+          amountReceivedKobo: payment.amountReceivedKobo,
+        }
+      : null,
+    servedBy: servedById === undefined ? null : { name: names.get(servedById)! },
+  };
 };

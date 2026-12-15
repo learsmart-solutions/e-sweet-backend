@@ -24,6 +24,7 @@ import {
   closePendingPaystackPayments,
   countEventAttempt,
   counterTotalsBetween,
+  findPaymentForReceipt,
   findSucceededPayment,
   insertManualPayment,
   findLatestPayment,
@@ -40,7 +41,7 @@ import {
   type PaymentRow,
   type WebhookEventRow,
 } from './repo';
-import type { ManualChannel, PaymentStatus } from './tables';
+import type { ManualChannel, PaymentProvider, PaymentStatus } from './tables';
 
 /** A web order not paid this many minutes after it was placed is expired by the sweeper. */
 export const UNPAID_ORDER_MINUTES = 30;
@@ -54,6 +55,8 @@ export const STALE_ATTEMPT_SECONDS = 60;
 /** After this many tries an event stays for someone to look at, and the sweeper stops. */
 export const MAX_EVENT_ATTEMPTS = 20;
 const SWEEP_BATCH = 100;
+/** The audit action of a counter confirmation; its row keeps the cash tendered and the change. */
+const MANUAL_CONFIRMED = 'payment.manual_confirmed';
 /** A charge Paystack still reports in flight (transfer, USSD) is never expired before this. */
 export const IN_FLIGHT_CAP_MINUTES = 120;
 /** Paystack's statuses for a charge that may still succeed. */
@@ -470,7 +473,7 @@ export const confirmManualPayment = async (
       });
       await audit.record(tx, {
         actor: { type: 'staff', id: staff.id, role: staff.role },
-        action: 'payment.manual_confirmed',
+        action: MANUAL_CONFIRMED,
         entity: { type: 'payment', id: paymentId },
         after: {
           orderCode: order.code,
@@ -496,6 +499,57 @@ export const confirmManualPayment = async (
 /** How an order was paid (provider, channel, reference, amount), for a refund alert. */
 export const succeededPaymentOf = (db: Executor, orderId: string): Promise<PaidWith | undefined> =>
   findSucceededPayment(db, orderId);
+
+/** How an order was paid, as a staff receipt shows it. */
+export type ReceiptPayment = {
+  provider: PaymentProvider;
+  /** Paystack's channel (card, bank_transfer, ussd, …) or the counter's (bank_transfer, card, cash). */
+  channel: string | null;
+  /** The Paystack reference; null for a counter payment (its MAN-… reference is ours only). */
+  reference: string | null;
+  /** Never stored: Paystack's authorization (card details) is not kept. Always null. */
+  cardLast4: null;
+  /** Counter only: for cash, what the customer handed over; for a transfer or card, what arrived. */
+  amountReceivedKobo: number | null;
+  paidAt: Date | null;
+  /** Counter only: the staff member who saw the money arrive. */
+  confirmedByStaffId: string | null;
+};
+
+/**
+ * The payment that paid the order (its first succeeded one), for a staff receipt; undefined when
+ * there is none. Cash tendered is kept only on the confirmation's audit row (the payment holds
+ * the order total, since the change goes back), so it is read from there.
+ */
+export const receiptPaymentOf = async (
+  db: Executor,
+  orderId: string,
+): Promise<ReceiptPayment | undefined> => {
+  const payment = await findPaymentForReceipt(db, orderId);
+  if (!payment) return undefined;
+  const manual = payment.provider === 'manual';
+  let amountReceivedKobo: number | null = null;
+  if (manual && payment.channel === 'cash') {
+    const after = await audit.latestAfter(db, MANUAL_CONFIRMED, {
+      type: 'payment',
+      id: payment.id,
+    });
+    const tendered = after?.tenderedKobo;
+    amountReceivedKobo = typeof tendered === 'number' ? tendered : null;
+  } else if (manual) {
+    amountReceivedKobo = payment.amountKobo;
+  }
+  return {
+    provider: payment.provider,
+    // markPaymentSucceeded stores 'unknown' when Paystack named no channel.
+    channel: payment.channel === 'unknown' ? null : payment.channel,
+    reference: manual ? null : payment.reference,
+    cardLast4: null,
+    amountReceivedKobo,
+    paidAt: payment.paidAt,
+    confirmedByStaffId: payment.confirmedByStaffId,
+  };
+};
 
 /** Counter money confirmed on one Lagos day, by channel and by staff member, for the end-of-day check. */
 export const counterTotals = async (db: Db, date: string) => {
