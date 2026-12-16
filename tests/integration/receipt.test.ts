@@ -93,6 +93,7 @@ type Receipt = Record<string, unknown> & {
     reference: string | null;
     cardLast4: string | null;
     amountReceivedKobo: number | null;
+    feesKobo: number | null;
   } | null;
   servedBy: { name: string } | null;
 };
@@ -170,6 +171,9 @@ const placed = async (body: object = deliveryBody): Promise<string> => {
   return ((await res.json()) as { code: string }).code;
 };
 
+/** Paystack's fee on the test payments, as its verify answer gives it. */
+const PAYSTACK_FEES = 22_750;
+
 /** Pays a web order through Paystack, as settling a verified charge does; returns the reference. */
 const paidOnline = async (code: string, channel = 'card'): Promise<string> => {
   const id = await idOf(code);
@@ -179,9 +183,9 @@ const paidOnline = async (code: string, channel = 'card'): Promise<string> => {
     [id],
   );
   await conn.client.query(
-    `insert into payments (order_id, provider, reference, status, amount_kobo, channel, paid_at)
-     values ($1, 'paystack', $2, 'succeeded', $3, $4, $5)`,
-    [id, reference, rows[0]!.total_kobo, channel, PAID_AT],
+    `insert into payments (order_id, provider, reference, status, amount_kobo, fees_kobo, channel, paid_at)
+     values ($1, 'paystack', $2, 'succeeded', $3, $4, $5, $6)`,
+    [id, reference, rows[0]!.total_kobo, PAYSTACK_FEES, channel, PAID_AT],
   );
   await withTx(conn.db, (tx) => transition(tx, id, 'received', { kind: 'system' }));
   return reference;
@@ -315,6 +319,8 @@ describe('receipt for a web order paid online', () => {
         reference,
         cardLast4: null,
         amountReceivedKobo: null,
+        // Paystack's fee, kept from the settlement: the customer paid totalKobo.
+        feesKobo: PAYSTACK_FEES,
       },
       // Paid by Paystack and not yet accepted: no staff member has handled it.
       servedBy: null,
@@ -404,6 +410,7 @@ describe('receipt for a walk-in order', () => {
         reference: null,
         cardLast4: null,
         amountReceivedKobo: 1_000_000,
+        feesKobo: null,
       },
       servedBy: { name: 'Bisi Till' },
     });
@@ -423,6 +430,7 @@ describe('receipt for a walk-in order', () => {
       reference: null,
       cardLast4: null,
       amountReceivedKobo: PICKUP_TOTAL + 5000,
+      feesKobo: null,
     });
   });
 

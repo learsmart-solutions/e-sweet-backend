@@ -44,6 +44,7 @@ describe('ReceiptSchema', () => {
       reference: null,
       cardLast4: null,
       amountReceivedKobo: 1_000_000,
+      feesKobo: null,
     },
     servedBy: { name: 'Bisi Till' },
   };
@@ -58,6 +59,7 @@ describe('ReceiptSchema', () => {
       'reference',
       'cardLast4',
       'amountReceivedKobo',
+      'feesKobo',
     ]);
     expect(Object.keys(ReceiptSchema.shape.servedBy.unwrap().shape)).toEqual(['name']);
   });
@@ -74,6 +76,7 @@ describe('ReceiptSchema', () => {
           reference: 'ESP-0f8e2c1a-1111-4222-8333-444455556666',
           cardLast4: null,
           amountReceivedKobo: null,
+          feesKobo: 22750,
         },
         servedBy: null,
       }).success,
