@@ -197,7 +197,8 @@ const codeSent = (status: 'verification_required' | 'code_sent') => ({
 /**
  * Creates an unverified account and emails a 6-digit code; no session until the code is entered.
  * EMAIL_TAKEN for a verified account that has a password, USE_GOOGLE for one that signs in with
- * Google only (sign-up is the one place that says an email is registered, as the handoff asks).
+ * Google only. Login and POST /auth/start also say whether an email is registered; the hourly caps
+ * stop bulk checking.
  * Signing up again for an email nobody verified replaces that account, password included.
  * email and password must already be validated (SignupBody).
  */
@@ -432,8 +433,8 @@ export const googleSignIn = async (
 
 /**
  * Which screen comes after the email: create a password, enter it, or use Google. This says
- * whether an email has an account, which sign-up and login already reveal (decision
- * 2026-12-09-email-first-sign-in); its own hourly caps stop bulk checking. Writes only counters.
+ * whether an email has an account, which sign-up and login already reveal (issue #23); its own
+ * hourly caps stop bulk checking. Writes only counters.
  */
 export const startSignIn = async (
   ctx: CustomerContext,
