@@ -1,5 +1,7 @@
 import { ResendEmailSender } from './adapters/email/resend';
 import { PaystackApi } from './adapters/paystack/paystack';
+import { LogSmsSender } from './adapters/sms/log';
+import { TermiiSmsSender } from './adapters/sms/termii';
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
@@ -11,19 +13,28 @@ import {
   staffRoutes,
   type EmailSender,
   type GoogleIdTokenVerifier,
+  type SmsSender,
 } from './modules/identity';
 import { kitchenRoutes } from './modules/kitchen';
 import { orderRoutes } from './modules/orders';
 import { paymentRoutes, type PaystackGateway } from './modules/payments';
 import { adminStoreRoutes, storeRoutes } from './modules/settings';
 import { adminReportRoutes } from './modules/reporting';
-import { googleClientIdOf, paystackSecretKeyOf, resendConfigOf } from './shared/config';
+import {
+  googleClientIdOf,
+  paystackSecretKeyOf,
+  resendConfigOf,
+  sendsRealSmsOf,
+  termiiConfigOf,
+} from './shared/config';
 import type { Clock } from './shared/time';
 
 /** Outside services the app talks to; tests pass fakes, the Worker uses the real ones. */
 export type AppDeps = {
   email?: EmailSender;
   google?: GoogleIdTokenVerifier;
+  /** Texts codes; the Worker uses Termii on staging and production, and only logs elsewhere. */
+  sms?: SmsSender;
   /** Tests fix the time (opening hours, sold out today); the Worker uses the system clock. */
   clock?: Clock;
   /** Paystack's API (Initialize and Verify); the Worker uses the real one with PAYSTACK_SECRET_KEY. */
@@ -45,6 +56,9 @@ export const buildApp = (deps: AppDeps = {}) =>
       customerRoutes({
         email: (env) => deps.email ?? new ResendEmailSender(resendConfigOf(env)),
         google: (env) => deps.google ?? googleIdTokenVerifier(googleClientIdOf(env)),
+        sms: (env) =>
+          deps.sms ??
+          (sendsRealSmsOf(env) ? new TermiiSmsSender(termiiConfigOf(env)) : new LogSmsSender()),
       }),
     );
     api.route('/', checkoutRoutes({ clock: deps.clock }));

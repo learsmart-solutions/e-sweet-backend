@@ -98,7 +98,7 @@ const authFor = async (
   });
 
 /** Counts each check, then refuses with the longest wait if any is over its limit. */
-const enforce = async (db: Db, checks: WindowCheck[]): Promise<void> => {
+export const enforce = async (db: Db, checks: WindowCheck[]): Promise<void> => {
   const waits: number[] = [];
   for (const check of checks) {
     const result = await countInWindow(db, check);
@@ -187,7 +187,7 @@ const sendQuietly = async (send: () => Promise<void>): Promise<void> => {
   }
 };
 
-const codeSent = (status: 'verification_required' | 'code_sent') => ({
+export const codeSent = (status: 'verification_required' | 'code_sent') => ({
   status,
   resendAvailableInSeconds: RESEND_SECONDS,
 });

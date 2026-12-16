@@ -10,6 +10,8 @@ import {
   paystackSecretKeyOf,
   requirePhoneVerifiedOf,
   resendConfigOf,
+  sendsRealSmsOf,
+  termiiConfigOf,
 } from './config';
 
 const SECRET_URL = 'postgres://app_user:s3cret-pass@db.internal:5432/esweet';
@@ -242,5 +244,47 @@ describe('paystackSecretKeyOf', () => {
       );
       expect(error).toMatchObject({ key: 'PAYSTACK_SECRET_KEY', problem: 'invalid' });
     }
+  });
+});
+
+describe('sendsRealSmsOf', () => {
+  it('sends texts only on staging and production; local and preview log the code', () => {
+    expect(sendsRealSmsOf({ APP_ENV: 'local' })).toBe(false);
+    expect(sendsRealSmsOf({ APP_ENV: 'preview' })).toBe(false);
+    expect(sendsRealSmsOf({ APP_ENV: 'staging' })).toBe(true);
+    expect(sendsRealSmsOf({ APP_ENV: 'production' })).toBe(true);
+  });
+});
+
+describe('termiiConfigOf', () => {
+  const full = {
+    TERMII_API_KEY: 'test-key-not-real',
+    TERMII_SENDER_ID: 'eSweet',
+    TERMII_BASE_URL: 'https://api.ng.termii.com',
+  };
+
+  it('reads the key, the sender ID and the base URL', () => {
+    expect(termiiConfigOf(full)).toEqual({
+      apiKey: 'test-key-not-real',
+      senderId: 'eSweet',
+      baseUrl: 'https://api.ng.termii.com',
+    });
+  });
+
+  it.each([
+    ['TERMII_API_KEY', undefined, 'missing'],
+    ['TERMII_API_KEY', '', 'missing'],
+    ['TERMII_API_KEY', 42, 'invalid'],
+    ['TERMII_SENDER_ID', undefined, 'missing'],
+    ['TERMII_SENDER_ID', 'ab', 'invalid'],
+    ['TERMII_SENDER_ID', 'TooLongSender', 'invalid'],
+    ['TERMII_BASE_URL', '', 'missing'],
+    ['TERMII_BASE_URL', 'http://api.ng.termii.com', 'invalid'],
+    ['TERMII_BASE_URL', 'https://api.ng.termii.com/api', 'invalid'],
+  ] as const)('names %s when it is %j (%s), never its value', (key, value, problem) => {
+    const error = failure(() => termiiConfigOf({ ...full, [key]: value }));
+    expect(error.key).toBe(key);
+    expect(error.problem).toBe(problem);
+    expect(error.message).not.toContain('test-key-not-real');
   });
 });

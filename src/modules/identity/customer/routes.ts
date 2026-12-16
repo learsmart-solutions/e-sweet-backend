@@ -14,6 +14,7 @@ import {
   LoginBody,
   MePatchBody,
   PasswordResetSchema,
+  PhoneCodeBody,
   ResetPasswordBody,
   ResetTokenSchema,
   SignupBody,
@@ -37,12 +38,15 @@ import {
   type RequestFacts,
 } from './service';
 import type { EmailSender } from './email';
+import { sendPhoneCode, verifyPhoneCode } from './phone-verification';
+import type { SmsSender } from './sms';
 import type { GoogleIdTokenVerifier } from './google';
 
 /** Outside services, resolved per request from the Worker's env (fakes in tests). */
 export type CustomerDeps = {
   email: (env: unknown) => EmailSender;
   google: (env: unknown) => GoogleIdTokenVerifier;
+  sms: (env: unknown) => SmsSender;
 };
 
 const sessionAuth = [{ customerSession: [] }];
@@ -243,6 +247,51 @@ const patchMeRoute = createRoute({
   },
 });
 
+const sendPhoneCodeRoute = createRoute({
+  method: 'post',
+  path: '/me/phone/send-code',
+  tags: ['Customer profile'],
+  summary: 'Text a 6-digit code to the phone on the profile',
+  description:
+    'Set the phone with PATCH /me first. The code lasts 10 minutes and allows 3 tries; a new ' +
+    'one can be sent after 45 seconds and replaces the last. At most 5 an hour per customer and ' +
+    'per number.',
+  security: sessionAuth,
+  middleware: [requireCustomer()] as const,
+  responses: {
+    200: json(CodeSentSchema, 'Code sent.'),
+    401: errorResponse('UNAUTHENTICATED'),
+    403: forbidden,
+    409: errorResponse(
+      'PHONE_REQUIRED (no phone yet), PHONE_ALREADY_VERIFIED, or PHONE_TAKEN (verified on ' +
+        'another account).',
+    ),
+    429: limited,
+    503: errorResponse('DEPENDENCY_UNAVAILABLE: the SMS could not be sent; resend later.'),
+  },
+});
+
+const verifyPhoneRoute = createRoute({
+  method: 'post',
+  path: '/me/phone/verify',
+  tags: ['Customer profile'],
+  summary: 'Enter the texted code: marks the phone verified',
+  security: sessionAuth,
+  middleware: [requireCustomer()] as const,
+  request: { body: jsonBody(PhoneCodeBody) },
+  responses: {
+    200: json(CustomerSchema, 'The customer, with phoneVerified true.'),
+    400: errorResponse(
+      'CODE_INVALID, CODE_EXPIRED (also when the phone changed since) or CODE_LOCKED (after 3 ' +
+        'wrong tries).',
+    ),
+    401: errorResponse('UNAUTHENTICATED'),
+    403: forbidden,
+    409: errorResponse('PHONE_TAKEN: verified on another account in the meantime.'),
+    422: invalid,
+  },
+});
+
 const requestFacts = (c: Context<AppEnv>): RequestFacts => ({
   // Cloudflare always sets it in front of the Worker; 'unknown' shares one strict bucket.
   ip: c.req.header('CF-Connecting-IP') ?? 'unknown',
@@ -270,7 +319,7 @@ export const customerRoutes = (deps: CustomerDeps) => {
   });
 
   // Scoped to these paths: the router is mounted at /api, next to other modules' routes.
-  for (const path of ['/auth/*', '/me']) {
+  for (const path of ['/auth/*', '/me', '/me/*']) {
     routes.use(path, noStore);
     routes.use(path, csrf());
   }
@@ -345,6 +394,17 @@ export const customerRoutes = (deps: CustomerDeps) => {
   routes.openapi(patchMeRoute, async (c) => {
     const ctx = await customerContext(c);
     return c.json(await updateProfile(ctx, c.var.customer!.id, c.req.valid('json')), 200);
+  });
+
+  routes.openapi(sendPhoneCodeRoute, async (c) => {
+    const ctx = await customerContext(c);
+    const result = await sendPhoneCode(ctx, requestFacts(c), deps.sms(c.env), c.var.customer!.id);
+    return c.json(result, 200);
+  });
+
+  routes.openapi(verifyPhoneRoute, async (c) => {
+    const ctx = await customerContext(c);
+    return c.json(await verifyPhoneCode(ctx, c.var.customer!.id, c.req.valid('json')), 200);
   });
 
   return routes;

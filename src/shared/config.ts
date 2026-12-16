@@ -27,6 +27,9 @@ export const CONFIG_KEYS = [
   'ALERT_EMAIL',
   'OWNER_REPORT_EMAIL',
   'PAYSTACK_SECRET_KEY',
+  'TERMII_API_KEY',
+  'TERMII_SENDER_ID',
+  'TERMII_BASE_URL',
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
@@ -167,4 +170,39 @@ export const paystackSecretKeyOf = (env: unknown): string => {
     throw new ConfigError('PAYSTACK_SECRET_KEY', 'invalid');
   }
   return value as string;
+};
+
+/**
+ * Whether SMS codes really go out. Local and preview only log the code (no Termii key needed
+ * there); staging and production send through Termii.
+ */
+export const sendsRealSmsOf = (env: unknown): boolean => {
+  const appEnv = appEnvOf(env);
+  return appEnv === 'staging' || appEnv === 'production';
+};
+
+/**
+ * Termii's API key (a secret), the sender ID texts come from, and the account's API base URL
+ * (Termii shows it on the dashboard), as https://host with no path.
+ */
+export const termiiConfigOf = (
+  env: unknown,
+): { apiKey: string; senderId: string; baseUrl: string } => {
+  const apiKey = read(env, 'TERMII_API_KEY');
+  if (apiKey === undefined || apiKey === '') throw new ConfigError('TERMII_API_KEY', 'missing');
+  if (typeof apiKey !== 'string') throw new ConfigError('TERMII_API_KEY', 'invalid');
+  const senderId = read(env, 'TERMII_SENDER_ID');
+  if (senderId === undefined || senderId === '') {
+    throw new ConfigError('TERMII_SENDER_ID', 'missing');
+  }
+  // Termii's limits: 3 to 11 letters or digits.
+  if (typeof senderId !== 'string' || !/^[A-Za-z0-9-]{3,11}$/.test(senderId)) {
+    throw new ConfigError('TERMII_SENDER_ID', 'invalid');
+  }
+  const baseUrl = read(env, 'TERMII_BASE_URL');
+  if (baseUrl === undefined || baseUrl === '') throw new ConfigError('TERMII_BASE_URL', 'missing');
+  if (typeof baseUrl !== 'string' || !/^https:\/\/[a-z0-9.-]+$/i.test(baseUrl)) {
+    throw new ConfigError('TERMII_BASE_URL', 'invalid');
+  }
+  return { apiKey, senderId, baseUrl };
 };

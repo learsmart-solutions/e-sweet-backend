@@ -4,7 +4,9 @@ import {
   boolean,
   check,
   index,
+  integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -136,4 +138,34 @@ export const authAttempts = pgTable(
     attemptedAt: timestamp('attempted_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('auth_attempts_bucket_key_idx').on(table.bucket, table.key, table.attemptedAt)],
+);
+
+export const PHONE_CODE_PURPOSES = ['verify_phone'] as const;
+export type PhoneCodePurpose = (typeof PHONE_CODE_PURPOSES)[number];
+
+/**
+ * SMS codes, at most one live code per customer and purpose. code_hash is an HMAC of the code with
+ * the purpose, user and phone, never the code itself; phone is the number the code was sent to,
+ * so a code stops working if the profile's phone changes. tries counts every check, so tries sent
+ * at once each count.
+ */
+export const phoneCodes = pgTable(
+  'phone_codes',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    purpose: text('purpose').notNull(),
+    phone: text('phone').notNull(),
+    codeHash: text('code_hash').notNull(),
+    tries: integer('tries').notNull().default(0),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ name: 'phone_codes_pkey', columns: [table.userId, table.purpose] }),
+    check('phone_codes_purpose_check', sql`${table.purpose} in ('verify_phone')`),
+    check('phone_codes_tries_check', sql`${table.tries} >= 0`),
+    index('phone_codes_expires_at_idx').on(table.expiresAt),
+  ],
 );

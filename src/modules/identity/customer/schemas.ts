@@ -20,6 +20,8 @@ export const VerifyEmailBody = z
   .strictObject({ email: emailSchema, code: SixDigitCode })
   .openapi('VerifyEmailRequest');
 
+export const PhoneCodeBody = z.strictObject({ code: SixDigitCode }).openapi('PhoneCodeRequest');
+
 export const EmailOnlyBody = z.strictObject({ email: emailSchema }).openapi('EmailOnlyRequest');
 
 export const LoginBody = z
