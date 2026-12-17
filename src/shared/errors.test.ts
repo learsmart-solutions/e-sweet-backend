@@ -32,6 +32,7 @@ describe('AppError', () => {
       CODE_INVALID: 400,
       CODE_EXPIRED: 400,
       CODE_LOCKED: 400,
+      RESET_TOKEN_INVALID: 400,
       PHONE_TAKEN: 409,
       INVALID_PHONE: 422,
       REFERRAL_CODE_LOCKED: 409,

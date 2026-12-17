@@ -173,6 +173,18 @@ export const customerClient = (
       newPassword = NEW_PASSWORD,
       options: CallOptions = {},
     ) => call('POST', '/auth/reset-password', { ...options, body: { email, code, newPassword } }),
+    verifyResetCode: (email: string, code: string, options: CallOptions = {}) =>
+      call('POST', '/auth/verify-reset-code', { ...options, body: { email, code } }),
+    resetPasswordWithToken: (
+      email: string,
+      resetToken: string,
+      newPassword = NEW_PASSWORD,
+      options: CallOptions = {},
+    ) =>
+      call('POST', '/auth/reset-password', {
+        ...options,
+        body: { email, resetToken, newPassword },
+      }),
     logout: (cookie: string, options: CallOptions = {}) =>
       call('POST', '/auth/logout', { ...options, cookie }),
     me: (cookie: string) => call('GET', '/me', { cookie }),

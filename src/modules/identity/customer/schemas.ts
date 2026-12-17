@@ -34,8 +34,39 @@ export const GoogleBody = z
   .strictObject({ idToken: z.string().min(1).max(4096) })
   .openapi('GoogleSignInRequest');
 
+export const VerifyResetCodeBody = z
+  .strictObject({ email: emailSchema, code: SixDigitCode })
+  .openapi('VerifyResetCodeRequest');
+
+export const ResetTokenSchema = z
+  .object({
+    resetToken: z.string().openapi({
+      description: 'Opaque. Works once, for this email only; send it to reset-password.',
+    }),
+    expiresInSeconds: z.number().int(),
+  })
+  .openapi('ResetToken');
+
 export const ResetPasswordBody = z
-  .strictObject({ email: emailSchema, code: SixDigitCode, newPassword: passwordSchema })
+  .strictObject({
+    email: emailSchema,
+    resetToken: z.string().min(1).max(128).optional().openapi({
+      description: 'From verify-reset-code. Send this or code, not both.',
+    }),
+    code: SixDigitCode.optional().openapi({
+      description: 'The emailed code: the one-step flow, kept until the site uses resetToken.',
+    }),
+    newPassword: passwordSchema,
+  })
+  .superRefine((body, ctx) => {
+    if ((body.resetToken === undefined) === (body.code === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [body.code === undefined ? 'resetToken' : 'code'],
+        message: 'Send resetToken or code, not both.',
+      });
+    }
+  })
   .openapi('ResetPasswordRequest');
 
 export const MePatchBody = z

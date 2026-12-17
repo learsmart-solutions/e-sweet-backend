@@ -1,5 +1,6 @@
 import {
   cleanUpCustomerCounters,
+  cleanUpExpiredCodes,
   cleanUpSignInCounters,
   customerEmailOf,
 } from '../modules/identity';
@@ -48,6 +49,7 @@ const JOBS: Record<string, readonly Job[]> = {
   [DAILY_CRON]: [
     { name: 'clean_up_sign_in_counters', run: cleanUpSignInCounters },
     { name: 'clean_up_customer_counters', run: cleanUpCustomerCounters },
+    { name: 'clean_up_expired_codes', run: cleanUpExpiredCodes },
     { name: 'clean_up_idempotency_keys', run: cleanUpIdempotencyKeys },
     { name: 'clean_up_outbox', run: cleanUpOutbox },
   ],

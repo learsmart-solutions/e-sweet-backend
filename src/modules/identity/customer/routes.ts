@@ -15,9 +15,11 @@ import {
   MePatchBody,
   PasswordResetSchema,
   ResetPasswordBody,
+  ResetTokenSchema,
   SignupBody,
   StartSchema,
   VerifyEmailBody,
+  VerifyResetCodeBody,
 } from './schemas';
 import {
   forgotPassword,
@@ -31,6 +33,7 @@ import {
   startSignIn,
   updateProfile,
   verifyEmail,
+  verifyResetCode,
   type RequestFacts,
 } from './service';
 import type { EmailSender } from './email';
@@ -161,15 +164,37 @@ const forgotRoute = createRoute({
   },
 });
 
+const verifyResetRoute = createRoute({
+  method: 'post',
+  path: '/auth/verify-reset-code',
+  tags,
+  summary: 'Check the emailed reset code before the new password is chosen',
+  description:
+    'The right code is used up and swapped for a resetToken that works once, for this email, ' +
+    'for expiresInSeconds. Wrong codes share the 3 tries and the IP cap with reset-password; an ' +
+    'email with no account answers CODE_INVALID. A new forgot-password cancels the token.',
+  request: { body: jsonBody(VerifyResetCodeBody) },
+  responses: {
+    200: json(ResetTokenSchema, 'The code is right; send resetToken to reset-password.'),
+    400: errorResponse('CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).'),
+    403: forbidden,
+    422: invalid,
+    429: limited,
+  },
+});
+
 const resetRoute = createRoute({
   method: 'post',
   path: '/auth/reset-password',
   tags,
-  summary: 'Set a new password with the emailed code; ends every session',
+  summary: 'Set a new password with a resetToken (or the emailed code); ends every session',
   request: { body: jsonBody(ResetPasswordBody) },
   responses: {
     200: json(PasswordResetSchema, 'Password changed; sign in with it.'),
-    400: errorResponse('CODE_INVALID, CODE_EXPIRED or CODE_LOCKED.'),
+    400: errorResponse(
+      'RESET_TOKEN_INVALID: the token is expired, used or unknown; ask for a new code. With a ' +
+        'code: CODE_INVALID, CODE_EXPIRED or CODE_LOCKED.',
+    ),
     403: forbidden,
     422: invalid,
     429: limited,
@@ -295,6 +320,11 @@ export const customerRoutes = (deps: CustomerDeps) => {
     const ctx = await customerContext(c);
     const body = c.req.valid('json');
     return c.json(await forgotPassword(ctx, requestFacts(c), deps.email(c.env), body), 200);
+  });
+
+  routes.openapi(verifyResetRoute, async (c) => {
+    const ctx = await customerContext(c);
+    return c.json(await verifyResetCode(ctx, requestFacts(c), c.req.valid('json')), 200);
   });
 
   routes.openapi(resetRoute, async (c) => {

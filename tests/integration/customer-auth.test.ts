@@ -19,6 +19,7 @@ import {
   type CustomerClient,
 } from './customer-app';
 import { staffClient } from './staff-app';
+import { cleanUpExpiredCodes } from '../../src/modules/identity';
 
 // Commits for real through the app; every test starts from empty customer tables.
 let conn: Connection;
@@ -853,6 +854,280 @@ describe('forgot and reset password', () => {
     expect(res.status).toBe(429);
     expect(email.sentTo(address).filter((m) => m.purpose === 'reset_password')).toHaveLength(1);
   });
+});
+
+describe('two-step reset: check the code, then set the password with a token', () => {
+  /** A verified customer with a live reset code. */
+  const withResetCode = async () => {
+    const customer = await verifiedCustomer(client, email);
+    await client.forgotPassword(customer.email);
+    return { ...customer, code: email.lastCode(customer.email, 'reset_password') };
+  };
+  const tokenOf = async (res: Response) => {
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { resetToken: string }).resetToken;
+  };
+  const passwordIsUnchanged = async (address: string) =>
+    expect((await client.login(address, PASSWORD)).status).toBe(200);
+
+  it('the right code gives a short-lived token and changes nothing yet', async () => {
+    const { email: address, code, cookie } = await withResetCode();
+
+    const res = await client.verifyResetCode(address, code);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { resetToken: string; expiresInSeconds: number };
+    expect(body.expiresInSeconds).toBe(600);
+    expect(body.resetToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await client.me(cookie)).status).toBe(200);
+    await passwordIsUnchanged(address);
+  });
+
+  it('stores the token only as a hash', async () => {
+    const { email: address, code } = await withResetCode();
+    const token = await tokenOf(await client.verifyResetCode(address, code));
+
+    const { rows } = await conn.client.query<{ value: string }>(
+      'select value from user_verifications',
+    );
+
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.value).not.toContain(token);
+  });
+
+  it('the code is used up: it no longer resets the password by itself', async () => {
+    const { email: address, code } = await withResetCode();
+    await tokenOf(await client.verifyResetCode(address, code));
+
+    expect((await client.verifyResetCode(address, code)).status).toBe(400);
+    const direct = await client.resetPassword(address, code);
+    expect(direct.status).toBe(400);
+    expect((await errorOf(direct)).code).toBe('CODE_INVALID');
+  });
+
+  it('the token sets the new password and ends every session', async () => {
+    const { email: address, code, cookie } = await withResetCode();
+    const token = await tokenOf(await client.verifyResetCode(address, code));
+
+    const res = await client.resetPasswordWithToken(address, token);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'password_reset' });
+    expect((await client.me(cookie)).status).toBe(401);
+    expect((await client.login(address, PASSWORD)).status).toBe(401);
+    expect((await client.login(address, NEW_PASSWORD)).status).toBe(200);
+  });
+
+  it('a token works once', async () => {
+    const { email: address, code } = await withResetCode();
+    const token = await tokenOf(await client.verifyResetCode(address, code));
+    expect((await client.resetPasswordWithToken(address, token)).status).toBe(200);
+
+    const again = await client.resetPasswordWithToken(address, token, 'Other#Pass99');
+
+    expect(again.status).toBe(400);
+    expect(await errorOf(again)).toMatchObject({
+      code: 'RESET_TOKEN_INVALID',
+      field: 'resetToken',
+    });
+    expect((await client.login(address, NEW_PASSWORD)).status).toBe(200);
+  });
+
+  it('the same token sent twice at once resets once', async () => {
+    const { email: address, code } = await withResetCode();
+    const token = await tokenOf(await client.verifyResetCode(address, code));
+
+    const results = await Promise.all([
+      client.resetPasswordWithToken(address, token, NEW_PASSWORD),
+      client.resetPasswordWithToken(address, token, 'Other#Pass99'),
+    ]);
+
+    expect(results.map((res) => res.status).sort()).toEqual([200, 400]);
+  });
+
+  it('the right code checked twice at once gives one token', async () => {
+    const { email: address, code } = await withResetCode();
+
+    const results = await Promise.all([
+      client.verifyResetCode(address, code),
+      client.verifyResetCode(address, code),
+    ]);
+
+    expect(results.map((res) => res.status).sort()).toEqual([200, 400]);
+  });
+
+  it('an expired token is RESET_TOKEN_INVALID, and the password is unchanged', async () => {
+    const { email: address, code } = await withResetCode();
+    const token = await tokenOf(await client.verifyResetCode(address, code));
+    await expireCodes();
+
+    const res = await client.resetPasswordWithToken(address, token);
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).code).toBe('RESET_TOKEN_INVALID');
+    await passwordIsUnchanged(address);
+  });
+
+  it("a token works only for its own email, and a wrong try doesn't spend it", async () => {
+    const mine = await withResetCode();
+    const other = await verifiedCustomer(client, email);
+    const token = await tokenOf(await client.verifyResetCode(mine.email, mine.code));
+
+    const res = await client.resetPasswordWithToken(other.email, token);
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).code).toBe('RESET_TOKEN_INVALID');
+    await passwordIsUnchanged(other.email);
+    expect((await client.resetPasswordWithToken(mine.email, token)).status).toBe(200);
+  });
+
+  it('a made-up token is RESET_TOKEN_INVALID', async () => {
+    const { email: address } = await withResetCode();
+
+    const res = await client.resetPasswordWithToken(address, 'x'.repeat(43));
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).code).toBe('RESET_TOKEN_INVALID');
+  });
+
+  it('asking for a new code cancels an earlier token', async () => {
+    const { email: address, code } = await withResetCode();
+    const token = await tokenOf(await client.verifyResetCode(address, code));
+    await passResendWait();
+    await client.forgotPassword(address);
+
+    const res = await client.resetPasswordWithToken(address, token);
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).code).toBe('RESET_TOKEN_INVALID');
+    await passwordIsUnchanged(address);
+  });
+
+  it('a wrong code is CODE_INVALID on field code', async () => {
+    const { email: address, code } = await withResetCode();
+
+    const res = await client.verifyResetCode(address, wrongCode(code));
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toMatchObject({ code: 'CODE_INVALID', field: 'code' });
+  });
+
+  it('wrong codes here share the 3 tries with reset-password: no extra guesses', async () => {
+    const { email: address, code } = await withResetCode();
+    await client.verifyResetCode(address, wrongCode(code));
+    await client.verifyResetCode(address, wrongCode(code));
+    await client.resetPassword(address, wrongCode(code));
+
+    const res = await client.verifyResetCode(address, code);
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).code).toBe('CODE_LOCKED');
+    expect((await client.resetPassword(address, code)).status).toBe(400);
+    await passwordIsUnchanged(address);
+  });
+
+  it('an expired code is CODE_EXPIRED', async () => {
+    const { email: address, code } = await withResetCode();
+    await expireCodes();
+
+    const res = await client.verifyResetCode(address, code);
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).code).toBe('CODE_EXPIRED');
+  });
+
+  it('an unknown email answers like a wrong code', async () => {
+    const res = await client.verifyResetCode(newEmail(), '123456');
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toMatchObject({ code: 'CODE_INVALID', field: 'code' });
+  });
+
+  it('an email-verification code is not a reset code', async () => {
+    const address = newEmail();
+    await client.signup(address);
+
+    const res = await client.verifyResetCode(address, email.lastCode(address));
+
+    expect(res.status).toBe(400);
+  });
+
+  it('counts toward the per-IP cap on code checks', async () => {
+    const ATTACKER = '198.51.100.9';
+    for (let i = 0; i < 30; i++) {
+      await client.verifyResetCode(newEmail(), '000000', { ip: ATTACKER });
+    }
+    const { email: address, code } = await withResetCode();
+
+    const res = await client.verifyResetCode(address, code, { ip: ATTACKER });
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get('Retry-After')).toMatch(/^\d+$/);
+  });
+
+  it('a badly formed code or email is a VALIDATION_ERROR', async () => {
+    const shortCode = await client.verifyResetCode(newEmail(), '123');
+    expect(shortCode.status).toBe(422);
+    expect((await errorOf(shortCode)).field).toBe('code');
+
+    const badEmail = await client.verifyResetCode('not-an-email', '123456');
+    expect(badEmail.status).toBe(422);
+    expect((await errorOf(badEmail)).field).toBe('email');
+  });
+
+  it('reset-password takes a code or a token, not both and not neither', async () => {
+    const { email: address, code } = await withResetCode();
+
+    const both = await client.call('POST', '/auth/reset-password', {
+      body: { email: address, code, resetToken: 'x'.repeat(43), newPassword: NEW_PASSWORD },
+    });
+    const neither = await client.call('POST', '/auth/reset-password', {
+      body: { email: address, newPassword: NEW_PASSWORD },
+    });
+
+    expect(both.status).toBe(422);
+    expect(neither.status).toBe(422);
+    await passwordIsUnchanged(address);
+  });
+
+  it('needs our own origin (CSRF)', async () => {
+    const res = await client.verifyResetCode(newEmail(), '123456', {
+      origin: 'https://evil.example',
+    });
+
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('clean-up of expired codes and reset tokens', () => {
+  it('deletes expired codes and tokens, keeps live ones, and is safe to run twice', async () => {
+    // Expired: one reset token and one sign-up code. Live: one reset code. (Better Auth also drops
+    // expired rows when it next looks a code up, so nothing calls it between expiring and cleaning.)
+    const withToken = await verifiedCustomer(client, email);
+    await client.forgotPassword(withToken.email);
+    await tokenOfVerified(withToken.email);
+    await client.signup(newEmail());
+    const live = await verifiedCustomer(client, email);
+    await client.forgotPassword(live.email);
+    const liveCode = email.lastCode(live.email, 'reset_password');
+    await conn.client.query(
+      `update user_verifications set expires_at = now() - interval '1 second'
+        where identifier <> $1`,
+      [`forget-password-otp-${live.email}`],
+    );
+
+    expect(await cleanUpExpiredCodes(conn.db)).toBe(2);
+    expect(await cleanUpExpiredCodes(conn.db)).toBe(0);
+
+    expect(await count('select 1 from user_verifications')).toBe(1);
+    expect((await client.verifyResetCode(live.email, liveCode)).status).toBe(200);
+  });
+
+  /** Swaps the live reset code for a token. */
+  const tokenOfVerified = async (address: string) => {
+    const res = await client.verifyResetCode(address, email.lastCode(address, 'reset_password'));
+    expect(res.status).toBe(200);
+  };
 });
 
 describe('logout and sessions', () => {

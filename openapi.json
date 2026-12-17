@@ -53,6 +53,7 @@
                   "CODE_INVALID",
                   "CODE_EXPIRED",
                   "CODE_LOCKED",
+                  "RESET_TOKEN_INVALID",
                   "PHONE_TAKEN",
                   "INVALID_PHONE",
                   "REFERRAL_CODE_INVALID",
@@ -813,6 +814,26 @@
         "required": ["idToken"],
         "additionalProperties": false
       },
+      "ResetToken": {
+        "type": "object",
+        "properties": {
+          "resetToken": {
+            "type": "string",
+            "description": "Opaque. Works once, for this email only; send it to reset-password."
+          },
+          "expiresInSeconds": { "type": "integer" }
+        },
+        "required": ["resetToken", "expiresInSeconds"]
+      },
+      "VerifyResetCodeRequest": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "code": { "type": "string", "pattern": "^\\d{6}$" }
+        },
+        "required": ["email", "code"],
+        "additionalProperties": false
+      },
       "PasswordReset": {
         "type": "object",
         "properties": {
@@ -824,10 +845,20 @@
         "type": "object",
         "properties": {
           "email": { "type": "string" },
-          "code": { "type": "string", "pattern": "^\\d{6}$" },
+          "resetToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "From verify-reset-code. Send this or code, not both."
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "description": "The emailed code: the one-step flow, kept until the site uses resetToken."
+          },
           "newPassword": { "type": "string", "minLength": 8, "maxLength": 128 }
         },
-        "required": ["email", "code", "newPassword"],
+        "required": ["email", "newPassword"],
         "additionalProperties": false
       },
       "MePatch": {
@@ -2930,10 +2961,69 @@
         }
       }
     },
+    "/api/auth/verify-reset-code": {
+      "post": {
+        "tags": ["Customer sign-in"],
+        "summary": "Check the emailed reset code before the new password is chosen",
+        "description": "The right code is used up and swapped for a resetToken that works once, for this email, for expiresInSeconds. Wrong codes share the 3 tries and the IP cap with reset-password; an email with no account answers CODE_INVALID. A new forgot-password cancels the token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyResetCodeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The code is right; send resetToken to reset-password.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResetToken" }
+              }
+            }
+          },
+          "400": {
+            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/reset-password": {
       "post": {
         "tags": ["Customer sign-in"],
-        "summary": "Set a new password with the emailed code; ends every session",
+        "summary": "Set a new password with a resetToken (or the emailed code); ends every session",
         "requestBody": {
           "required": true,
           "content": {
@@ -2952,7 +3042,7 @@
             }
           },
           "400": {
-            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED.",
+            "description": "RESET_TOKEN_INVALID: the token is expired, used or unknown; ask for a new code. With a code: CODE_INVALID, CODE_EXPIRED or CODE_LOCKED.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
