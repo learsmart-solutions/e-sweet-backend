@@ -52,8 +52,14 @@ const createOrderRoute = createRoute({
     200: json(OrderSchema, 'A retry: the order placed earlier with this key.'),
     401: errorResponse('UNAUTHENTICATED'),
     403: errorResponse('PROFILE_INCOMPLETE, or FORBIDDEN (not sent from one of our origins).'),
-    409: errorResponse('STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).'),
-    422: errorResponse('VALIDATION_ERROR, INVALID_PHONE or IDEMPOTENCY_KEY_REUSED.'),
+    409: errorResponse(
+      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option ' +
+        '(field items.<i>.optionIds) is sold out or off the menu.',
+    ),
+    422: errorResponse(
+      'VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field ' +
+        'items.<i>.optionIds): a pick not offered for the dish, or too few or too many for a group.',
+    ),
   },
 });
 
@@ -97,8 +103,14 @@ const createCounterOrderRoute = createRoute({
     201: json(OrderSchema, 'Entered; take the payment next.'),
     200: json(OrderSchema, 'A retry: the order entered earlier with this key.'),
     ...counterErrors,
-    409: errorResponse('STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).'),
-    422: errorResponse('VALIDATION_ERROR, INVALID_PHONE or IDEMPOTENCY_KEY_REUSED.'),
+    409: errorResponse(
+      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option ' +
+        '(field items.<i>.optionIds) is sold out or off the menu.',
+    ),
+    422: errorResponse(
+      'VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field ' +
+        'items.<i>.optionIds): a pick not offered for the dish, or too few or too many for a group.',
+    ),
   },
 });
 

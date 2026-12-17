@@ -11,17 +11,16 @@ export const CartLineSchema = z.object({
     .array(z.uuid())
     .max(10)
     .refine((ids) => new Set(ids).size === ids.length, 'Each choice may be picked once.')
-    .optional()
+    .nullish()
     .openapi({
       description:
-        "Picked options (from the dish's optionGroups), checked against each group's min and max.",
+        "Picked options (from the dish's optionGroups), checked against each group's min and max. " +
+        'Left out, null or [] all mean no picks.',
     }),
-  note: z
-    .string()
-    .trim()
-    .max(140)
-    .optional()
-    .openapi({ description: 'For the kitchen, about this plate only (e.g. "Less pepper").' }),
+  note: z.string().trim().max(140).nullish().openapi({
+    description:
+      'For the kitchen, about this plate only (e.g. "Less pepper"). Left out, null or blank: none.',
+  }),
 });
 
 /**

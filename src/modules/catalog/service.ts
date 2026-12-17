@@ -74,10 +74,16 @@ const groupOptions = (rows: readonly OptionRow[], today: string): Map<string, Op
   return byItem;
 };
 
+/** A required group (min > 0) with fewer options left today than it requires can't be filled. */
+const cannotBeFilled = (group: OptionGroup): boolean =>
+  group.options.filter((option) => option.available).length < group.min;
+
 /**
- * Groups rows (already in display order) into categories. An item is sold out today only when
- * its date is today in Lagos; yesterday's date means it is available again. Categories with no
- * active items are left out. Each item carries its option groups (empty when it has none).
+ * Groups rows (already in display order) into categories. An item is sold out today when its date
+ * is today in Lagos (yesterday's date means it is available again), or when one of its required
+ * option groups can't be filled today (the last protein ran out), so customers can't add a dish
+ * checkout would refuse. Categories with no active items are left out. Each item carries its
+ * option groups (empty when it has none).
  */
 export const buildMenu = (
   rows: readonly MenuRow[],
@@ -92,6 +98,7 @@ export const buildMenu = (
       category = { id: row.categoryId, slug: row.categorySlug, name: row.categoryName, items: [] };
       categories.push(category);
     }
+    const optionGroups = options.get(row.itemId) ?? [];
     category.items.push({
       id: row.itemId,
       slug: row.itemSlug,
@@ -101,8 +108,8 @@ export const buildMenu = (
       badge: row.badge,
       category: row.categoryName,
       image: row.imageUrl,
-      soldOutToday: row.soldOutOn === today,
-      optionGroups: options.get(row.itemId) ?? [],
+      soldOutToday: row.soldOutOn === today || optionGroups.some(cannotBeFilled),
+      optionGroups,
     });
   }
   return { categories };

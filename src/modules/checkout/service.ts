@@ -109,6 +109,14 @@ const priceLines = (
     const basePrice = kobo(item.priceKobo);
     const options = pickedOptions(item, line.optionIds ?? [], index, today);
     const unitPrice = add(basePrice, sum(options.map((o) => kobo(o.priceKobo))));
+    // An order line must cost something (order_items_price_chk): a ₦0 dish with ₦0 picks is a
+    // menu mistake, refused here with a clear error rather than failing when the order is saved.
+    if (unitPrice === 0) {
+      throw new AppError('ITEM_UNAVAILABLE', {
+        field: `items.${index}.menuItemId`,
+        message: `${item.name} can't be ordered right now. Remove it to continue.`,
+      });
+    }
     return {
       menuItemId: item.id,
       name: item.name,

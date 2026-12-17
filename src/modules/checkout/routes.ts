@@ -18,8 +18,14 @@ const quoteRoute = createRoute({
   responses: {
     200: { description: 'The price.', content: { 'application/json': { schema: QuoteSchema } } },
     403: errorResponse('FORBIDDEN: not sent from one of our origins.'),
-    409: errorResponse('STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).'),
-    422: errorResponse('VALIDATION_ERROR'),
+    409: errorResponse(
+      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option ' +
+        '(field items.<i>.optionIds) is sold out or off the menu.',
+    ),
+    422: errorResponse(
+      'VALIDATION_ERROR, or OPTIONS_INVALID (field items.<i>.optionIds): a pick not offered for the ' +
+        'dish, or too few or too many picks for one of its groups (the message names the group).',
+    ),
   },
 });
 

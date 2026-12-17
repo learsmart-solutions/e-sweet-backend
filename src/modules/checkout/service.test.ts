@@ -425,6 +425,34 @@ describe('priceCart: plate options', () => {
   });
 });
 
+describe('priceCart: a plate that would cost nothing', () => {
+  it('refuses a ₦0 dish with only ₦0 picks as unavailable (orders need a price above ₦0)', () => {
+    const free = { ...plate([protein]), priceKobo: 0 };
+    const error = errorFrom(() =>
+      price(
+        {
+          fulfilmentType: 'pickup',
+          items: [{ menuItemId: PLATE, quantity: 1, optionIds: [CHICKEN] }],
+        },
+        { items: [...items, free] },
+      ),
+    );
+    expect(error).toMatchObject({ code: 'ITEM_UNAVAILABLE', field: 'items.0.menuItemId' });
+  });
+
+  it('prices a ₦0 dish once a pick costs something', () => {
+    const free = { ...plate([protein]), priceKobo: 0 };
+    const quote = price(
+      {
+        fulfilmentType: 'pickup',
+        items: [{ menuItemId: PLATE, quantity: 1, optionIds: [TURKEY] }],
+      },
+      { items: [...items, free] },
+    );
+    expect(quote.lines[0]!.unitPriceKobo).toBe(50000);
+  });
+});
+
 describe('cart lines (schema)', () => {
   const line = (over: object) => ({ menuItemId: PLATE, quantity: 1, ...over });
   const parse = (lines: object[]) => CartLinesSchema.safeParse(lines);
@@ -446,6 +474,16 @@ describe('cart lines (schema)', () => {
   it('refuses a note over 140 characters (after trimming)', () => {
     expect(parse([line({ note: 'x'.repeat(141) })]).success).toBe(false);
     expect(parse([line({ note: ` ${'x'.repeat(140)} ` })]).success).toBe(true);
+  });
+
+  it('treats null picks and a null note as none', () => {
+    const parsed = parse([line({ optionIds: null, note: null })]);
+    expect(parsed.success).toBe(true);
+    const quote = price(
+      { fulfilmentType: 'pickup', items: parsed.data! },
+      { items: withPlate([sides]) },
+    );
+    expect(quote.lines[0]).toMatchObject({ options: [], note: null, unitPriceKobo: 250000 });
   });
 
   it('still refuses more than 30 lines', () => {

@@ -249,7 +249,8 @@ export const orderItems = pgTable(
 
 /**
  * A copy of each pick on a line (Turkey, Dodo) as it was when the order was placed. option_id has
- * no foreign key, like order_items.menu_item_id: archiving an option never touches past orders.
+ * no foreign key: the copy stands on its own, whatever later happens to the option. (Unlike
+ * order_items.menu_item_id, which has one, from migration 0008; menu items are only archived.)
  */
 export const orderItemOptions = pgTable(
   'order_item_options',

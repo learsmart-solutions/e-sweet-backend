@@ -137,6 +137,53 @@ describe('buildMenu with plate options', () => {
     ]);
   });
 
+  describe('a dish whose required group cannot be filled today is sold out', () => {
+    const sides = (over: Partial<OptionRow>) =>
+      option({ groupId: 'g-sides', groupSlug: 'sides', groupLabel: 'Sides', minPicks: 0, ...over });
+
+    it('every protein sold out today: the dish is sold out', () => {
+      const item = itemsOf([
+        option({ soldOutOn: TODAY }),
+        option({ optionId: 'o-turkey', soldOutOn: TODAY }),
+      ])[0]!;
+      expect(item.soldOutToday).toBe(true);
+    });
+
+    it('a required group with no options at all: the dish is sold out', () => {
+      expect(itemsOf([option({ optionId: null, optionName: null })])[0]!.soldOutToday).toBe(true);
+    });
+
+    it('fewer options left than the group requires: the dish is sold out', () => {
+      const item = itemsOf([
+        option({ minPicks: 2, maxPicks: 2 }),
+        option({ minPicks: 2, maxPicks: 2, optionId: 'o-turkey', soldOutOn: TODAY }),
+      ])[0]!;
+      expect(item.soldOutToday).toBe(true);
+    });
+
+    it('one protein left: the dish is on sale', () => {
+      const item = itemsOf([option({ soldOutOn: TODAY }), option({ optionId: 'o-turkey' })])[0]!;
+      expect(item.soldOutToday).toBe(false);
+    });
+
+    it('proteins sold out yesterday are back today: on sale', () => {
+      expect(itemsOf([option({ soldOutOn: '2026-12-04' })])[0]!.soldOutToday).toBe(false);
+    });
+
+    it('an optional group with every option sold out does not stop the dish', () => {
+      const item = itemsOf([option({}), sides({ optionId: 'o-dodo', soldOutOn: TODAY })])[0]!;
+      expect(item.soldOutToday).toBe(false);
+    });
+
+    it('only the dish the group is on is affected', () => {
+      const items = itemsOf(
+        [option({ menuItemId: 'i1', soldOutOn: TODAY })],
+        [row({}), row({ itemId: 'i2', itemSlug: 'suya' })],
+      );
+      expect(items.map((i) => i.soldOutToday)).toEqual([true, false]);
+    });
+  });
+
   it('keeps a group with no options left, and a max of null (no limit)', () => {
     const groups = itemsOf([option({ maxPicks: null, optionId: null, optionName: null })])[0]!
       .optionGroups;
