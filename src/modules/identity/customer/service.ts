@@ -5,11 +5,14 @@ import { logger } from '../../../shared/logger';
 import { withTx, type Executor } from '../../../shared/tx';
 import { CODE_MINUTES, CODE_TRIES, createCustomerAuth } from './auth';
 import {
+  claimResetToken,
   clearLoginFailures,
   countInWindow,
   deleteCode,
   deleteCodesFor,
+  deleteExpiredCodes,
   deleteExpiredCustomerCounters,
+  deleteResetToken,
   deleteUnverifiedAccount,
   deleteWindow,
   findAccountByEmail,
@@ -21,6 +24,7 @@ import {
   phoneVerifiedElsewhere,
   reserveLoginAttempt,
   setPrefill,
+  swapResetCodeForToken,
   updateCustomer,
   type CustomerRow,
   type ProfileChange,
@@ -34,7 +38,7 @@ import { hashPassword } from '../common/password';
 import { normaliseNigerianPhone } from './phone';
 import { profileStatus, type ProfileRules, type ProfileStatus } from './profile';
 import { newReferralCode, normaliseReferralCode } from './referral';
-import { deriveSecret, keyedHash } from '../common/tokens';
+import { deriveSecret, hashToken, keyedHash, newInviteToken } from '../common/tokens';
 
 /** The signed-in customer, as middleware puts it on the request. */
 export type Customer = {
@@ -66,7 +70,7 @@ const HOURLY_LIMITS = { email: 5, ip: 20 } as const;
  * IP network, so the per-IP cap is looser than the code routes'.
  */
 export const START_LIMITS = { email: 20, ip: 60 } as const;
-/** Code checks (verify-email and reset-password together) per IP network an hour. */
+/** Code checks (verify-email, verify-reset-code and reset-password together) per IP network an hour. */
 const CODE_CHECKS_PER_IP = 30;
 const VERIFY_OTP = 'email-verification';
 const RESET_OTP = 'forget-password';
@@ -465,6 +469,8 @@ export const forgotPassword = async (
   await hourlyCaps(ctx.db, 'forgot', keys);
   await codeWait(ctx.db, 'reset_password', keys.email);
 
+  // A new code replaces whatever the last one led to, token included.
+  await deleteResetToken(ctx.db, input.email);
   const existing = await findAccountByEmail(ctx.db, input.email);
   if (existing?.hasPassword) {
     await sendQuietly(() =>
@@ -478,18 +484,72 @@ export const forgotPassword = async (
   return codeSent('code_sent');
 };
 
-/** The reset code sets the new password and ends every session. newPassword already validated. */
+/** How long a reset token from verify-reset-code lasts. */
+export const RESET_TOKEN_SECONDS = 10 * 60;
+
+/**
+ * Checks a reset code by itself, with the same tries and IP cap as reset-password (an unknown
+ * email is CODE_INVALID). The right code is used up and swapped for a one-time token for this
+ * email; of two requests with it at once, one gets the token and the other CODE_INVALID.
+ */
+export const verifyResetCode = async (
+  ctx: CustomerContext,
+  req: RequestFacts,
+  input: { email: string; code: string },
+): Promise<{ resetToken: string; expiresInSeconds: number }> => {
+  const auth = await authFor(ctx);
+  await checkCode(ctx, req, { email: input.email, purpose: 'reset_password' }, () =>
+    auth.api.checkVerificationOTP({
+      body: { email: input.email, type: RESET_OTP, otp: input.code },
+    }),
+  );
+  const { token, tokenHash } = await newInviteToken();
+  const swapped = await withTx(ctx.db, (tx) =>
+    swapResetCodeForToken(tx, { email: input.email, tokenHash, seconds: RESET_TOKEN_SECONDS }),
+  );
+  if (!swapped) throw new AppError('CODE_INVALID', { field: 'code' });
+  return { resetToken: token, expiresInSeconds: RESET_TOKEN_SECONDS };
+};
+
+/**
+ * Sets the new password and ends every session, with a token from verify-reset-code or (until the
+ * site moves to tokens) the emailed code. newPassword already validated.
+ */
 export const resetPassword = async (
   ctx: CustomerContext,
   req: RequestFacts,
-  input: { email: string; code: string; newPassword: string },
+  /** Exactly one of resetToken and code (the route's schema makes sure). */
+  input: { email: string; newPassword: string; resetToken?: string; code?: string },
 ): Promise<{ status: 'password_reset' }> => {
   const auth = await authFor(ctx);
-  await checkCode(ctx, req, { email: input.email, purpose: 'reset_password' }, () =>
-    auth.api.resetPasswordEmailOTP({
-      body: { email: input.email, otp: input.code, password: input.newPassword },
-    }),
-  );
+  if (input.resetToken !== undefined) {
+    if (!(await claimResetToken(ctx.db, input.email, await hashToken(input.resetToken)))) {
+      throw new AppError('RESET_TOKEN_INVALID', { field: 'resetToken' });
+    }
+    // The token stands for a checked code: a fresh one lets Better Auth set the password and end
+    // the sessions exactly as the one-step reset does.
+    const otp = await auth.api.createVerificationOTP({
+      body: { email: input.email, type: RESET_OTP },
+    });
+    try {
+      await auth.api.resetPasswordEmailOTP({
+        body: { email: input.email, otp, password: input.newPassword },
+      });
+    } catch (error) {
+      // The account went away in between: nothing to reset.
+      await deleteCode(ctx.db, RESET_OTP, input.email);
+      if (isAPIError(error)) throw new AppError('RESET_TOKEN_INVALID', { field: 'resetToken' });
+      throw error;
+    }
+  } else {
+    const code = input.code;
+    if (code === undefined) throw new AppError('VALIDATION_ERROR', { field: 'code' });
+    await checkCode(ctx, req, { email: input.email, purpose: 'reset_password' }, () =>
+      auth.api.resetPasswordEmailOTP({
+        body: { email: input.email, otp: code, password: input.newPassword },
+      }),
+    );
+  }
   // Whoever holds the code owns the email: earlier failed sign-ins no longer count against it.
   const emailKey = (await counterKeys(ctx.secret, input.email, '')).email;
   await clearLoginFailures(ctx.db, emailKey);
@@ -639,6 +699,9 @@ export const updateProfile = async (
 /** Sign-in attempts past the 15-minute window. Safe to run at any time, or twice. */
 export const cleanUpCustomerCounters = (db: Db): Promise<number> =>
   deleteExpiredCustomerCounters(db);
+
+/** Daily job: email codes and reset tokens past their expiry. */
+export const cleanUpExpiredCodes = (db: Db): Promise<number> => deleteExpiredCodes(db);
 
 /** A customer's email address, for sending them order emails; undefined if the account is gone. */
 export const customerEmailOf = async (exec: Executor, id: string): Promise<string | undefined> =>

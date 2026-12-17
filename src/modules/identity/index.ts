@@ -20,7 +20,12 @@ export {
 export { staffRoutes } from './staff/routes';
 export { customerRoutes, type CustomerDeps } from './customer/routes';
 export { requireCompleteProfile, requireCustomer } from './customer/middleware';
-export { cleanUpCustomerCounters, customerEmailOf, type Customer } from './customer/service';
+export {
+  cleanUpCustomerCounters,
+  cleanUpExpiredCodes,
+  customerEmailOf,
+  type Customer,
+} from './customer/service';
 export { normaliseNigerianPhone } from './customer/phone';
 export type { EmailCodeMessage, EmailCodePurpose, EmailSender } from './customer/email';
 export {

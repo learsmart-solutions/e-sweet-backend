@@ -172,7 +172,7 @@ export const deleteUnverifiedAccount = async (tx: Tx, id: string, email: string)
   await deleteCodesFor(tx, email);
 };
 
-/** Every email code for an address (Better Auth names them `<type>-otp-<email>`). */
+/** Every email code (Better Auth names them `<type>-otp-<email>`) and reset token for an address. */
 export const deleteCodesFor = async (exec: Executor, email: string): Promise<void> => {
   await exec
     .delete(userVerifications)
@@ -180,8 +180,79 @@ export const deleteCodesFor = async (exec: Executor, email: string): Promise<voi
       inArray(userVerifications.identifier, [
         `email-verification-otp-${email}`,
         `forget-password-otp-${email}`,
+        resetTokenId(email),
       ]),
     );
+};
+
+// ---- Reset tokens (verify-reset-code), next to the codes in user_verifications ---------------
+
+/** One live reset token per email, kept beside Better Auth's codes; value is its SHA-256. */
+const resetTokenId = (email: string) => `reset-token-${email}`;
+
+/**
+ * Uses up the email's reset code and stores the token in its place, expiring by the database
+ * clock. False if the code was already gone (another request used it first): one code, one token.
+ */
+export const swapResetCodeForToken = async (
+  tx: Tx,
+  input: { email: string; tokenHash: string; seconds: number },
+): Promise<boolean> => {
+  const used = await tx
+    .delete(userVerifications)
+    .where(eq(userVerifications.identifier, `forget-password-otp-${input.email}`))
+    .returning({ id: userVerifications.id });
+  if (used.length === 0) return false;
+  await tx
+    .insert(userVerifications)
+    .values({
+      identifier: resetTokenId(input.email),
+      value: input.tokenHash,
+      expiresAt: sql`now() + make_interval(secs => ${input.seconds})`,
+    })
+    .onConflictDoUpdate({
+      target: userVerifications.identifier,
+      set: {
+        value: input.tokenHash,
+        expiresAt: sql`now() + make_interval(secs => ${input.seconds})`,
+        updatedAt: sql`now()`,
+      },
+    });
+  return true;
+};
+
+/**
+ * Takes the token if it is this email's, unexpired and unused: one conditional delete, so of two
+ * requests at once only one gets it. A wrong token leaves the right one in place.
+ */
+export const claimResetToken = async (
+  exec: Executor,
+  email: string,
+  tokenHash: string,
+): Promise<boolean> => {
+  const claimed = await exec
+    .delete(userVerifications)
+    .where(
+      and(
+        eq(userVerifications.identifier, resetTokenId(email)),
+        eq(userVerifications.value, tokenHash),
+        sql`${userVerifications.expiresAt} > now()`,
+      ),
+    )
+    .returning({ id: userVerifications.id });
+  return claimed.length > 0;
+};
+
+export const deleteResetToken = async (exec: Executor, email: string): Promise<void> => {
+  await exec.delete(userVerifications).where(eq(userVerifications.identifier, resetTokenId(email)));
+};
+
+/** Codes and reset tokens past their expiry: they can never be used. Safe to run twice. */
+export const deleteExpiredCodes = async (exec: Executor): Promise<number> => {
+  const { rowCount } = await exec.execute(
+    sql`delete from user_verifications where expires_at <= now()`,
+  );
+  return rowCount ?? 0;
 };
 
 /** One code: `type` is Better Auth's OTP type (email-verification, forget-password). */
