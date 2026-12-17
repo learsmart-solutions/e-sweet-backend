@@ -55,10 +55,11 @@ Built and running on staging: customer and staff sign-in, menu and store setting
 
 | Work | State |
 | --- | --- |
-| Owner's daily report email (#37) | Needs a rebase on `main` and its migration renumbered; the production `OWNER_REPORT_EMAIL` is agreed. Merge before the plate-options migration below. |
-| Plate options, part 2 (#42): checkout prices the picks; orders keep copies; the same dish can be on several lines | Open. Migration renumbers after #37. |
-| Plate options, part 3: picks and notes on order history, the kitchen board and the receipt | Next. |
-| Plate options, part 4: the owner manages groups and options in the admin (audited) | After part 3. |
+| Owner's daily report email (#37) | Rebased, migration renumbered to 0017, production `OWNER_REPORT_EMAIL` set. Ready for review; merge before #42. |
+| Plate options, part 2 (#42): checkout prices the picks; orders keep copies; the same dish can be on several lines | Open, CI green. Its migration becomes 0018 after #37 merges. |
+| Plate options, part 3 (#44): picks and notes on order views, the receipt and the kitchen board | Open, stacked on #42. |
+| Plate options, part 4 (#45): the owner manages groups, options and which dishes offer them, in the admin (audited) | Open, stacked on #44. The admin app needs a screen for it. |
+| Site switch to the production API (e-sweet #69, e-sweet_admin #23) | Drafts. Merge only after the production API is deployed and checked (RUNBOOK section 3d). |
 
 Plate options are agreed as: every main dish takes **Protein** (required, exactly one) and **Sides** (optional, no limit); prices are placeholders until the owner edits them. Release order matters: deploy the API first with no groups attached, ship the site and the admin counter screen that send `optionIds`, *then* attach groups to dishes; otherwise orders from a screen that doesn't send picks are refused for those dishes. Design: [docs/research/plate-options.md](docs/research/plate-options.md).
 
