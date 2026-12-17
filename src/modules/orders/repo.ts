@@ -231,18 +231,39 @@ export const listBoardRows = (db: Executor, limit: number): Promise<OrderRow[]> 
 export const findOrderByCode = async (db: Executor, code: string): Promise<OrderRow | undefined> =>
   (await db.select().from(orders).where(eq(orders.code, code)).limit(1))[0];
 
+export type OrderItemOptionRow = typeof orderItemOptions.$inferSelect;
+
+/** The picks on several orders' lines, each line's in the menu's order. */
+export const listOptionsOfOrders = async (
+  db: Executor,
+  orderIds: string[],
+): Promise<OrderItemOptionRow[]> =>
+  orderIds.length === 0
+    ? []
+    : db
+        .select()
+        .from(orderItemOptions)
+        .where(inArray(orderItemOptions.orderId, orderIds))
+        .orderBy(
+          asc(orderItemOptions.orderId),
+          asc(orderItemOptions.position),
+          asc(orderItemOptions.pickPosition),
+        );
+
 /** The lines of several orders, each order's in the customer's order. */
 export const listItemsOfOrders = async (
   db: Executor,
   orderIds: string[],
-): Promise<Pick<OrderItemRow, 'orderId' | 'name' | 'quantity'>[]> =>
+): Promise<Pick<OrderItemRow, 'orderId' | 'position' | 'name' | 'quantity' | 'note'>[]> =>
   orderIds.length === 0
     ? []
     : db
         .select({
           orderId: orderItems.orderId,
+          position: orderItems.position,
           name: orderItems.name,
           quantity: orderItems.quantity,
+          note: orderItems.note,
         })
         .from(orderItems)
         .where(inArray(orderItems.orderId, orderIds))

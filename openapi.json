@@ -1037,11 +1037,44 @@
               "properties": {
                 "menuItemId": { "type": "string", "format": "uuid" },
                 "name": { "type": "string" },
-                "unitPriceKobo": { "type": "integer" },
+                "unitPriceKobo": {
+                  "type": "integer",
+                  "description": "One plate as placed: the dish plus its picks."
+                },
                 "quantity": { "type": "integer" },
-                "lineTotalKobo": { "type": "integer" }
+                "lineTotalKobo": { "type": "integer" },
+                "note": {
+                  "type": ["string", "null"],
+                  "description": "The customer's note for this plate."
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The option's id, to put the same plate back in the bag."
+                      },
+                      "groupLabel": { "type": "string" },
+                      "name": { "type": "string" },
+                      "priceKobo": { "type": "integer" }
+                    },
+                    "required": ["id", "groupLabel", "name", "priceKobo"]
+                  },
+                  "description": "The picks as they were when the order was placed, in the menu’s order. Empty for orders without picks."
+                }
               },
-              "required": ["menuItemId", "name", "unitPriceKobo", "quantity", "lineTotalKobo"]
+              "required": [
+                "menuItemId",
+                "name",
+                "unitPriceKobo",
+                "quantity",
+                "lineTotalKobo",
+                "note",
+                "options"
+              ]
             }
           },
           "subtotalKobo": { "type": "integer" },
@@ -1312,9 +1345,25 @@
               "type": "object",
               "properties": {
                 "name": { "type": "string" },
-                "quantity": { "type": "integer" }
+                "quantity": { "type": "integer" },
+                "note": {
+                  "type": ["string", "null"],
+                  "description": "For this plate only."
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "groupLabel": { "type": "string" },
+                      "name": { "type": "string" }
+                    },
+                    "required": ["groupLabel", "name"]
+                  },
+                  "description": "The plate’s picks, e.g. Protein: Turkey; Sides: Dodo."
+                }
               },
-              "required": ["name", "quantity"]
+              "required": ["name", "quantity", "note", "options"]
             }
           }
         },

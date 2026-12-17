@@ -23,6 +23,7 @@ import {
   listBoardRows,
   listCustomerOrderRows,
   listItemsOfOrders,
+  listOptionsOfOrders,
   listOrderEvents,
   listOrderItems,
   listUnpaidCounterOrderRows,
@@ -30,6 +31,7 @@ import {
   moveOrderStatus,
   readFeedVersion,
   type OrderEventRow,
+  type OrderItemOptionRow,
   type OrderRow,
   type StampedStatus,
 } from './repo';
@@ -349,12 +351,25 @@ const customerMessage = (row: OrderRow): string | null => {
   return null;
 };
 
+const lineKey = (orderId: string, position: number) => `${orderId}:${position}`;
+
+/** Picks grouped by their line (rows already in order). Lines from before plate options have none. */
+const picksByLine = (rows: readonly OrderItemOptionRow[]): Map<string, OrderItemOptionRow[]> => {
+  const byLine = new Map<string, OrderItemOptionRow[]>();
+  for (const row of rows) {
+    const key = lineKey(row.orderId, row.position);
+    byLine.set(key, [...(byLine.get(key) ?? []), row]);
+  }
+  return byLine;
+};
+
 const orderView = async (
   db: Executor,
   row: OrderRow,
   loadedEvents?: OrderEventRow[],
 ): Promise<OrderView> => {
   const items = await listOrderItems(db, row.id);
+  const picks = picksByLine(await listOptionsOfOrders(db, [row.id]));
   const events = loadedEvents ?? (await listOrderEvents(db, row.id));
   return {
     code: row.code,
@@ -381,6 +396,13 @@ const orderView = async (
       unitPriceKobo: item.unitPriceKobo,
       quantity: item.quantity,
       lineTotalKobo: item.unitPriceKobo * item.quantity,
+      note: item.note,
+      options: (picks.get(lineKey(row.id, item.position)) ?? []).map((pick) => ({
+        id: pick.optionId,
+        groupLabel: pick.groupLabel,
+        name: pick.name,
+        priceKobo: pick.priceKobo,
+      })),
     })),
     subtotalKobo: row.subtotalKobo,
     packCount: row.packCount,
@@ -489,13 +511,42 @@ export type BoardEntry = {
   packCount: number;
   /** The driver who picked it up, once it is out for delivery. */
   assignedDriverId: string | null;
-  items: { name: string; quantity: number }[];
+  items: BoardLine[];
+};
+
+/** A line as the kitchen reads it: the dish, how many, the plate's picks and its note. */
+export type BoardLine = {
+  name: string;
+  quantity: number;
+  note: string | null;
+  options: { groupLabel: string; name: string }[];
 };
 
 /** The most orders the board lists at once; a full day is well under it. */
 export const BOARD_LIMIT = 100;
 
-const toBoardEntry = (row: OrderRow, items: { name: string; quantity: number }[]): BoardEntry => ({
+/** Each order's lines with their picks, for the board. */
+const boardLines = async (db: Executor, orderIds: string[]): Promise<Map<string, BoardLine[]>> => {
+  const picks = picksByLine(await listOptionsOfOrders(db, orderIds));
+  const byOrder = new Map<string, BoardLine[]>();
+  for (const line of await listItemsOfOrders(db, orderIds)) {
+    byOrder.set(line.orderId, [
+      ...(byOrder.get(line.orderId) ?? []),
+      {
+        name: line.name,
+        quantity: line.quantity,
+        note: line.note,
+        options: (picks.get(lineKey(line.orderId, line.position)) ?? []).map((pick) => ({
+          groupLabel: pick.groupLabel,
+          name: pick.name,
+        })),
+      },
+    ]);
+  }
+  return byOrder;
+};
+
+const toBoardEntry = (row: OrderRow, items: BoardLine[]): BoardEntry => ({
   code: row.code,
   callNumber: row.dailyNumber,
   status: row.status,
@@ -528,18 +579,11 @@ export const boardVersion = (db: Executor): Promise<number> => readFeedVersion(d
 /** Paid orders not yet finished, the longest-paid first, with their lines. */
 export const listBoard = async (db: Executor): Promise<BoardEntry[]> => {
   const rows = await listBoardRows(db, BOARD_LIMIT);
-  const lines = await listItemsOfOrders(
+  const lines = await boardLines(
     db,
     rows.map((row) => row.id),
   );
-  return rows.map((row) =>
-    toBoardEntry(
-      row,
-      lines
-        .filter((line) => line.orderId === row.id)
-        .map(({ name, quantity }) => ({ name, quantity })),
-    ),
-  );
+  return rows.map((row) => toBoardEntry(row, lines.get(row.id) ?? []));
 };
 
 /** One order in board form, whatever its status; undefined for an unknown code. */
@@ -549,11 +593,8 @@ export const boardEntryByCode = async (
 ): Promise<BoardEntry | undefined> => {
   const row = await findOrderByCode(db, code);
   if (!row) return undefined;
-  const lines = await listItemsOfOrders(db, [row.id]);
-  return toBoardEntry(
-    row,
-    lines.map(({ name, quantity }) => ({ name, quantity })),
-  );
+  const lines = await boardLines(db, [row.id]);
+  return toBoardEntry(row, lines.get(row.id) ?? []);
 };
 
 /** How long a retry with the same Idempotency-Key returns the same order. */
