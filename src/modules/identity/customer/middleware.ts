@@ -9,6 +9,8 @@ declare module 'hono' {
   interface ContextVariableMap {
     /** The signed-in customer; set by requireCustomer, never by the client. */
     customer?: Customer;
+    /** The id of the session this request came with; set by requireCustomer. */
+    customerSessionId?: string;
   }
 }
 
@@ -25,6 +27,7 @@ export const requireCustomer = (): MiddlewareHandler<AppEnv> => async (c, next) 
   const result = await authenticateCustomer(await customerContext(c), c.req.raw.headers);
   if (!result) throw new AppError('UNAUTHENTICATED');
   c.set('customer', result.customer);
+  c.set('customerSessionId', result.sessionId);
   await next();
   // A session used after a day was renewed: send the refreshed cookie.
   for (const cookie of result.setCookies) c.header('Set-Cookie', cookie, { append: true });
