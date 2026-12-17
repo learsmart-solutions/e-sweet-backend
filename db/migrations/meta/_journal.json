@@ -127,6 +127,13 @@
       "when": 1797525270665,
       "tag": "0017_owner_daily_report",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797528369301,
+      "tag": "0018_plate_option_orders",
+      "breakpoints": true
     }
   ]
 }

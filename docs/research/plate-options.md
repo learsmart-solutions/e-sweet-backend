@@ -46,7 +46,7 @@ What they agree on: groups with min and max, attached to dishes, and the name an
 
 **Orders** (orders module, migration):
 - `order_items` key changes from `(order_id, menu_item_id)` to `(order_id, position)`. Positions are already 0, 1, 2… per order, so existing rows fit. Add `note text null`.
-- `unit_price_kobo` keeps the dish's price at the time; a new `order_item_options` table holds `(order_id, position)` → order_items, option_id (no foreign key, like `menu_item_id`, so archived options never block anything), group_label, name, price_kobo, pick_position.
+- `unit_price_kobo` holds one **plate's** price (dish plus picks) at the time, so every existing reader (order view, receipt, kitchen) still gets line total = unit price × quantity. (Changed while building PR 2: the first draft kept only the dish's price there.) A new `order_item_options` table holds `(order_id, position)` → order_items, option_id (no foreign key, like `menu_item_id`, so archived options never block anything), group_label, name, price_kobo, pick_position.
 - The order total is computed exactly as the quote is, inside the existing order transaction. Nothing new runs outside it.
 - Read side: `/me/orders`, order detail, the kitchen board and the receipt show "Turkey · Dodo, Moi-moi" and the note under the dish. Older orders simply have no options.
 

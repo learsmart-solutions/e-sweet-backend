@@ -67,10 +67,14 @@ export type OptionRow = {
  * The groups attached to each dish and their options, skipping archived groups and archived
  * options, in display order: the dish's own order of groups, then each group's order of options.
  * A group left with no options still comes back once (option fields null). Sold-out options are
- * included; the caller decides what sold out means today.
+ * included; the caller decides what sold out means today. With itemIds, only those dishes'.
  */
-export const listActiveOptionRows = (db: Executor): Promise<OptionRow[]> =>
-  db
+export const listActiveOptionRows = async (
+  db: Executor,
+  itemIds?: readonly string[],
+): Promise<OptionRow[]> => {
+  if (itemIds?.length === 0) return [];
+  return db
     .select({
       menuItemId: menuItemOptionGroups.menuItemId,
       groupId: optionGroups.id,
@@ -89,7 +93,12 @@ export const listActiveOptionRows = (db: Executor): Promise<OptionRow[]> =>
       menuOptions,
       and(eq(menuOptions.groupId, optionGroups.id), isNull(menuOptions.archivedAt)),
     )
-    .where(isNull(optionGroups.archivedAt))
+    .where(
+      and(
+        isNull(optionGroups.archivedAt),
+        itemIds ? inArray(menuItemOptionGroups.menuItemId, [...itemIds]) : undefined,
+      ),
+    )
     .orderBy(
       asc(menuItemOptionGroups.menuItemId),
       asc(menuItemOptionGroups.sortOrder),
@@ -97,6 +106,7 @@ export const listActiveOptionRows = (db: Executor): Promise<OptionRow[]> =>
       asc(menuOptions.sortOrder),
       asc(menuOptions.slug),
     );
+};
 
 export type CategorySeed = { slug: string; name: string; sortOrder: number };
 export type ItemSeed = {

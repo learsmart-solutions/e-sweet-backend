@@ -7,16 +7,28 @@ export const FulfilmentTypeSchema = z
 export const CartLineSchema = z.object({
   menuItemId: z.uuid(),
   quantity: z.number().int().min(1).max(50),
+  optionIds: z
+    .array(z.uuid())
+    .max(10)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each choice may be picked once.')
+    .optional()
+    .openapi({
+      description:
+        "Picked options (from the dish's optionGroups), checked against each group's min and max.",
+    }),
+  note: z
+    .string()
+    .trim()
+    .max(140)
+    .optional()
+    .openapi({ description: 'For the kitchen, about this plate only (e.g. "Less pepper").' }),
 });
 
-/** At most 30 different items; each item at most once (send a bigger quantity instead). */
-export const CartLinesSchema = z
-  .array(CartLineSchema)
-  .min(1)
-  .max(30)
-  .refine((lines) => new Set(lines.map((l) => l.menuItemId)).size === lines.length, {
-    message: 'Each item may appear only once; use quantity instead.',
-  });
+/**
+ * At most 30 lines. A dish may be on several lines: each plate with its own picks is its own
+ * line, and identical plates can share one line with a bigger quantity.
+ */
+export const CartLinesSchema = z.array(CartLineSchema).min(1).max(30);
 
 /**
  * What the bag holds. Prices, fees and totals are never read from the client: any such field
@@ -27,10 +39,22 @@ export const QuoteBody = z
   .openapi('QuoteRequest');
 export type QuoteInput = z.infer<typeof QuoteBody>;
 
+export const QuoteLineOptionSchema = z.object({
+  id: z.uuid(),
+  groupLabel: z.string(),
+  name: z.string(),
+  priceKobo: z.number().int(),
+});
+
 export const QuoteLineSchema = z.object({
   menuItemId: z.uuid(),
   name: z.string(),
-  unitPriceKobo: z.number().int(),
+  basePriceKobo: z.number().int().openapi({ description: "The dish's own price." }),
+  options: z.array(QuoteLineOptionSchema).openapi({
+    description: 'The picks, in the order the menu lists them.',
+  }),
+  note: z.string().nullable(),
+  unitPriceKobo: z.number().int().openapi({ description: 'One plate: the dish plus its picks.' }),
   quantity: z.number().int(),
   lineTotalKobo: z.number().int(),
   needsPack: z.boolean(),

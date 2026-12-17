@@ -6,6 +6,26 @@ import { lagosDate, type Clock } from '../../shared/time';
 import type { Executor } from '../../shared/tx';
 import type { Quote, QuoteInput } from './schemas';
 
+/** An option as pricing sees it; archived options are never in the list. */
+export type PricingOption = {
+  id: string;
+  name: string;
+  priceKobo: number;
+  /** Lagos date (YYYY-MM-DD) it was marked sold out, or null. */
+  soldOutOn: string | null;
+};
+
+/** A group a dish offers, with its rules; archived groups are never in the list. */
+export type PricingGroup = {
+  id: string;
+  label: string;
+  min: number;
+  /** Null: no limit. */
+  max: number | null;
+  /** In the menu's order. */
+  options: readonly PricingOption[];
+};
+
 /** A menu item as pricing sees it, read fresh from the menu. */
 export type PricingItem = {
   id: string;
@@ -16,6 +36,8 @@ export type PricingItem = {
   soldOutOn: string | null;
   /** False when the item or its category is archived. */
   listed: boolean;
+  /** In the dish's order; empty when it offers none. */
+  optionGroups: readonly PricingGroup[];
 };
 
 /** The store as pricing sees it (from settings, at the moment of pricing). */
@@ -38,7 +60,12 @@ const closedMessage = (store: PricingStore) =>
  * (field items) when the total would pass MAX_KOBO.
  *
  * Packs: one per portion of an item that needs a pack (two jollof = two packs); drinks, and sides
- * that share the main dish's pack, are set to need none. Discount is 0 until coupons exist.
+ * that share the main dish's pack, are set to need none. Plate options go in the dish's pack and
+ * add none. Discount is 0 until coupons exist.
+ *
+ * Plate options: a line's picks must come from its dish's groups and keep each group's min and
+ * max (OPTIONS_INVALID, field items.<i>.optionIds); a pick sold out today is ITEM_UNAVAILABLE on
+ * the same field. One plate costs the dish plus its picks.
  */
 export const priceCart = (
   input: QuoteInput,
@@ -79,10 +106,15 @@ const priceLines = (
           : 'An item in your bag is no longer on the menu. Remove it to continue.',
       });
     }
-    const unitPrice = kobo(item.priceKobo);
+    const basePrice = kobo(item.priceKobo);
+    const options = pickedOptions(item, line.optionIds ?? [], index, today);
+    const unitPrice = add(basePrice, sum(options.map((o) => kobo(o.priceKobo))));
     return {
       menuItemId: item.id,
       name: item.name,
+      basePriceKobo: basePrice as number,
+      options,
+      note: line.note?.trim() || null,
       unitPriceKobo: unitPrice as number,
       quantity: line.quantity,
       lineTotalKobo: times(unitPrice, line.quantity) as number,
@@ -108,6 +140,57 @@ const priceLines = (
     discountKobo: discount,
     totalKobo: subtract(add(add(subtotal, packFee), deliveryFee), discount),
   };
+};
+
+const optionsError = (index: number, message: string) =>
+  new AppError('OPTIONS_INVALID', { field: `items.${index}.optionIds`, message });
+
+/** Wording for a group's rule, e.g. "Choose 1 Protein" or "Choose up to 3 Sides". */
+const groupRule = (group: PricingGroup): string => {
+  if (group.max === null) return `Choose at least ${group.min} ${group.label}`;
+  if (group.min === group.max) return `Choose ${group.min} ${group.label}`;
+  if (group.min === 0) return `Choose up to ${group.max} ${group.label}`;
+  return `Choose ${group.min} to ${group.max} ${group.label}`;
+};
+
+/**
+ * The line's picks, checked against its dish's groups and returned in the menu's order (groups as
+ * the dish lists them, then options as the group does), with each pick's label, name and price.
+ */
+const pickedOptions = (
+  item: PricingItem,
+  optionIds: readonly string[],
+  index: number,
+  today: string,
+): Quote['lines'][number]['options'] => {
+  const offered = new Set(item.optionGroups.flatMap((g) => g.options.map((o) => o.id)));
+  if (optionIds.some((id) => !offered.has(id))) {
+    throw optionsError(index, `One of the choices can't be added to ${item.name}. Pick again.`);
+  }
+  const picked = new Set(optionIds);
+  const options: Quote['lines'][number]['options'] = [];
+  for (const group of item.optionGroups) {
+    const inGroup = group.options.filter((o) => picked.has(o.id));
+    const soldOut = inGroup.find((o) => o.soldOutOn === today);
+    if (soldOut) {
+      throw new AppError('ITEM_UNAVAILABLE', {
+        field: `items.${index}.optionIds`,
+        message: `${soldOut.name} is sold out today. Choose something else for ${item.name}.`,
+      });
+    }
+    if (inGroup.length < group.min || (group.max !== null && inGroup.length > group.max)) {
+      throw optionsError(index, `${groupRule(group)} for ${item.name}.`);
+    }
+    for (const option of inGroup) {
+      options.push({
+        id: option.id,
+        groupLabel: group.label,
+        name: option.name,
+        priceKobo: option.priceKobo,
+      });
+    }
+  }
+  return options;
 };
 
 /** Reads the store settings and the menu items, then prices the bag. */
