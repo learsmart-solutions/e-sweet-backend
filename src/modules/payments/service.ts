@@ -511,6 +511,12 @@ export type ReceiptPayment = {
   cardLast4: null;
   /** Counter only: for cash, what the customer handed over; for a transfer or card, what arrived. */
   amountReceivedKobo: number | null;
+  /**
+   * Paystack only: its fee for this payment, as its verify answer gave it. Paystack keeps it from
+   * the settlement; it is not part of the order's total. Null for a counter payment, or when
+   * Paystack named none.
+   */
+  feesKobo: number | null;
   paidAt: Date | null;
   /** Counter only: the staff member who saw the money arrive. */
   confirmedByStaffId: string | null;
@@ -546,6 +552,7 @@ export const receiptPaymentOf = async (
     reference: manual ? null : payment.reference,
     cardLast4: null,
     amountReceivedKobo,
+    feesKobo: manual ? null : payment.feesKobo,
     paidAt: payment.paidAt,
     confirmedByStaffId: payment.confirmedByStaffId,
   };

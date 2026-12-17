@@ -170,6 +170,7 @@ export const getReceipt = async (db: Executor, code: string): Promise<Receipt> =
           reference: payment.reference,
           cardLast4: payment.cardLast4,
           amountReceivedKobo: payment.amountReceivedKobo,
+          feesKobo: payment.feesKobo,
         }
       : null,
     servedBy: servedById === undefined ? null : { name: names.get(servedById)! },

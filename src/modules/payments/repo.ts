@@ -255,7 +255,14 @@ export const findPaymentForReceipt = async (
 ): Promise<
   | Pick<
       PaymentRow,
-      'id' | 'provider' | 'channel' | 'reference' | 'amountKobo' | 'paidAt' | 'confirmedByStaffId'
+      | 'id'
+      | 'provider'
+      | 'channel'
+      | 'reference'
+      | 'amountKobo'
+      | 'feesKobo'
+      | 'paidAt'
+      | 'confirmedByStaffId'
     >
   | undefined
 > =>
@@ -267,6 +274,7 @@ export const findPaymentForReceipt = async (
         channel: payments.channel,
         reference: payments.reference,
         amountKobo: payments.amountKobo,
+        feesKobo: payments.feesKobo,
         paidAt: payments.paidAt,
         confirmedByStaffId: payments.confirmedByStaffId,
       })

@@ -104,6 +104,17 @@ export const ReceiptSchema = OrderSchema.extend({
             'Counter payments: for cash, what the customer handed over (the change is this minus ' +
             'totalKobo); for a transfer or card, what arrived. Null for Paystack.',
         }),
+      feesKobo: z
+        .number()
+        .int()
+        .nullable()
+        .openapi({
+          description:
+            'Paystack payments: Paystack’s fee for this payment, kept from the settlement. It is ' +
+            'not part of totalKobo: the customer paid totalKobo. Null for a counter payment, or ' +
+            'when Paystack named none.',
+          example: 22750,
+        }),
     })
     .nullable()
     .openapi({ description: 'Null when no payment row is recorded for the order.' }),
