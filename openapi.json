@@ -60,6 +60,7 @@
                   "REFERRAL_CODE_LOCKED",
                   "PROFILE_INCOMPLETE",
                   "INVITE_INVALID",
+                  "ADDRESS_LIMIT_REACHED",
                   "STORE_CLOSED",
                   "ITEM_UNAVAILABLE",
                   "ORDER_NOT_PAYABLE",
@@ -885,6 +886,111 @@
             "type": "string",
             "maxLength": 32,
             "description": "Another customer's code, shaped ABC-12X. Settable once."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddressList": {
+        "type": "object",
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Address" }
+          }
+        },
+        "required": ["addresses"],
+        "description": "The default first, then the newest."
+      },
+      "Address": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "label": { "type": "string" },
+          "street": { "type": "string" },
+          "area": { "type": "string" },
+          "state": { "type": "string" },
+          "directions": { "type": ["string", "null"] },
+          "isDefault": { "type": "boolean" },
+          "createdAt": { "type": "string", "description": "UTC, ISO 8601." },
+          "updatedAt": { "type": "string", "description": "UTC, ISO 8601." }
+        },
+        "required": [
+          "id",
+          "label",
+          "street",
+          "area",
+          "state",
+          "directions",
+          "isDefault",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "NewAddress": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30,
+            "description": "A name for it, e.g. Home or Work."
+          },
+          "street": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "area": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "e.g. Sango Otta."
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "e.g. Ogun."
+          },
+          "directions": {
+            "type": ["string", "null"],
+            "maxLength": 300,
+            "description": "Landmarks or how to find it. Empty or null clears it."
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "Make this the default. The first address is always the default."
+          }
+        },
+        "required": ["label", "street", "area", "state"],
+        "additionalProperties": false
+      },
+      "AddressPatch": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30,
+            "description": "A name for it, e.g. Home or Work."
+          },
+          "street": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "area": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "e.g. Sango Otta."
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "e.g. Ogun."
+          },
+          "directions": {
+            "type": ["string", "null"],
+            "maxLength": 300,
+            "description": "Landmarks or how to find it. Empty or null clears it."
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "true makes it the default; false on the default leaves none."
           }
         },
         "additionalProperties": false
@@ -3179,6 +3285,209 @@
           },
           "422": {
             "description": "VALIDATION_ERROR, INVALID_PHONE or REFERRAL_CODE_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/addresses": {
+      "get": {
+        "tags": ["Saved addresses"],
+        "summary": "The customer's saved addresses, the default first",
+        "security": [{ "customerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Saved addresses (possibly none).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AddressList" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Saved addresses"],
+        "summary": "Save a delivery address",
+        "description": "The first address is always the default. isDefault true makes a later one the default instead. At most 10 per customer.",
+        "security": [{ "customerSession": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewAddress" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Address" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "ADDRESS_LIMIT_REACHED: 10 saved already.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/addresses/{id}": {
+      "patch": {
+        "tags": ["Saved addresses"],
+        "summary": "Change a saved address, or make it the default",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddressPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated address.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Address" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such address on this account (also another customer's).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Saved addresses"],
+        "summary": "Delete a saved address",
+        "description": "Deleting the default makes the newest remaining address the default.",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": { "description": "Deleted." },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such address on this account (also another customer's).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the id is not a UUID.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

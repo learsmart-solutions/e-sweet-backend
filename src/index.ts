@@ -3,6 +3,7 @@ import { PaystackApi } from './adapters/paystack/paystack';
 import { createApp } from './http/app';
 import { healthRoutes } from './http/health';
 import { runScheduled } from './jobs/scheduled';
+import { addressRoutes } from './modules/accounts';
 import { adminMenuRoutes, menuRoutes } from './modules/catalog';
 import { checkoutRoutes } from './modules/checkout';
 import {
@@ -47,6 +48,7 @@ export const buildApp = (deps: AppDeps = {}) =>
         google: (env) => deps.google ?? googleIdTokenVerifier(googleClientIdOf(env)),
       }),
     );
+    api.route('/', addressRoutes());
     api.route('/', checkoutRoutes({ clock: deps.clock }));
     api.route('/', orderRoutes({ clock: deps.clock }));
     api.route('/', kitchenRoutes());
