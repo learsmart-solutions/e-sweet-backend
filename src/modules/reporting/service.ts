@@ -1,6 +1,8 @@
-import { countUnsentAlerts } from '../notifications';
+import { countUnsentAlerts, queueOwnerReport } from '../notifications';
+import { getStore } from '../settings';
 import { AppError } from '../../shared/errors';
-import { lagosDayRangeUtc } from '../../shared/time';
+import { formatNaira, kobo } from '../../shared/money';
+import { fixedClock, lagosDate, lagosDayRangeUtc, type Clock } from '../../shared/time';
 import type { Executor } from '../../shared/tx';
 import { paidOrderGroups, type PaidOrderGroup } from './repo';
 import type { DailyReport } from './schemas';
@@ -69,4 +71,94 @@ export const dailyReport = async (db: Executor, date: string): Promise<DailyRepo
     }),
     unsentAlerts: await countUnsentAlerts(db),
   };
+};
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULFILMENT_NAMES: Record<string, string> = { pickup: 'Pickup', delivery: 'Delivery' };
+const SOURCE_NAMES: Record<string, string> = { web: 'Website', walk_in_counter: 'Counter' };
+const PROVIDER_NAMES: Record<string, string> = { paystack: 'Paystack', manual: 'Counter' };
+const CHANNEL_NAMES: Record<string, string> = { bank_transfer: 'bank transfer', ussd: 'USSD' };
+
+/** "Mon 7 Dec 2026" for "2026-12-07". */
+const dayName = (date: string) => {
+  const day = new Date(`${date}T12:00:00Z`);
+  return `${WEEKDAYS[day.getUTCDay()]} ${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]} ${day.getUTCFullYear()}`;
+};
+const naira = (value: number) => formatNaira(kobo(value));
+const orders = (count: number) => `${count} order${count === 1 ? '' : 's'}`;
+
+/**
+ * The owner's daily email for one day's report: totals, the food/packs/delivery split, refunds and
+ * the breakdowns, nothing about any customer. A day without orders or refunds is one line, "Closed"
+ * when the store had no opening hours that day. Support alerts that haven't gone out are flagged,
+ * so nothing is lost quietly.
+ */
+export const formatOwnerReport = (
+  report: DailyReport,
+  { closed }: { closed: boolean },
+): { subject: string; text: string } => {
+  const subject = `e'sweet daily report: ${dayName(report.date)}`;
+  const parts: string[] = [];
+  if (report.orders === 0 && report.refunds.count === 0) {
+    parts.push(closed ? 'Closed yesterday.' : 'No orders yesterday.');
+  } else {
+    parts.push(
+      [
+        `Orders: ${report.orders}`,
+        `Sales: ${naira(report.revenueKobo)}`,
+        `  Food: ${naira(report.subtotalKobo)}`,
+        `  Packs: ${naira(report.packFeeKobo)}`,
+        `  Delivery: ${naira(report.deliveryFeeKobo)}`,
+        `  Discounts: ${naira(report.discountKobo)}`,
+        `Refunds (paid orders later rejected or cancelled): ${report.refunds.count}, ${naira(report.refunds.totalKobo)}`,
+      ].join('\n'),
+    );
+    const section = (title: string, lines: string[]) => {
+      if (lines.length > 0) parts.push([`${title}:`, ...lines].join('\n'));
+    };
+    section(
+      'By fulfilment',
+      report.byFulfilment.map(
+        (l) =>
+          `  ${FULFILMENT_NAMES[l.fulfilmentType] ?? l.fulfilmentType}: ${orders(l.count)}, ${naira(l.revenueKobo)}`,
+      ),
+    );
+    section(
+      'By source',
+      report.bySource.map(
+        (l) =>
+          `  ${SOURCE_NAMES[l.source] ?? l.source}: ${orders(l.count)}, ${naira(l.revenueKobo)}`,
+      ),
+    );
+    section(
+      'By payment',
+      report.byPaymentChannel.map((l) => {
+        const provider = PROVIDER_NAMES[l.provider] ?? l.provider;
+        const channel = CHANNEL_NAMES[l.channel] ?? l.channel.replaceAll('_', ' ');
+        return `  ${provider} ${channel}: ${orders(l.count)}, ${naira(l.revenueKobo)} (received ${naira(l.receivedKobo)})`;
+      }),
+    );
+  }
+  if (report.unsentAlerts > 0) {
+    const n = report.unsentAlerts;
+    parts.push(
+      `${n} support alert${n === 1 ? ' has' : 's have'} not been sent. Check the support inbox and the email set-up.`,
+    );
+  }
+  return { subject, text: parts.join('\n\n') };
+};
+
+/**
+ * Daily job: queues the owner's email for yesterday (Lagos). It runs at 03:30, so late webhooks
+ * have landed. The outbox key is the day, so running twice queues it once. Returns how many it
+ * queued (0 or 1).
+ */
+export const queueOwnerDailyReport = async (db: Executor, clock: Clock): Promise<number> => {
+  const date = lagosDate(new Date(clock.now().getTime() - 24 * 60 * 60 * 1000));
+  const report = await dailyReport(db, date);
+  // Noon that day: the store's hours for that weekday (as they are now).
+  const store = await getStore(db, fixedClock(new Date(`${date}T11:00:00Z`)));
+  const { subject, text } = formatOwnerReport(report, { closed: store.todayHours === null });
+  return (await queueOwnerReport(db, { date, subject, text })) ? 1 : 0;
 };

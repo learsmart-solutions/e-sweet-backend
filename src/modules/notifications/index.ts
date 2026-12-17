@@ -6,6 +6,7 @@ export {
   cleanUpOutbox,
   countUnsentAlerts,
   queueCustomerOrderEmail,
+  queueOwnerReport,
   queuePaymentAlert,
   sendDueNotifications,
   type AttentionReason,

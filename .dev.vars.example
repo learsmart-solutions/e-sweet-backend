@@ -33,6 +33,8 @@ EMAIL_REPLY_TO=
 # Where payment alerts go (money to refund). Not a secret. Outside production their subject is
 # tagged with APP_ENV, e.g. [staging].
 ALERT_EMAIL=
+# Who gets the owner's daily report (one address, or several comma-separated).
+OWNER_REPORT_EMAIL=
 
 # Paystack secret key: calls the API and checks webhook signatures. A secret. Use a TEST key
 # (sk_test_...) everywhere but production; the Worker refuses a live key outside production and a

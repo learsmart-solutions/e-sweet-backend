@@ -57,7 +57,7 @@ export class ResendEmailSender implements EmailSender, NotificationSender {
       body: JSON.stringify({
         from: this.config.from,
         reply_to: this.config.replyTo,
-        to: [email.to],
+        to: typeof email.to === 'string' ? [email.to] : [...email.to],
         subject: email.subject,
         text: email.text,
       }),

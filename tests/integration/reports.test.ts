@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src';
+import { customerEmailOf } from '../../src/modules/identity';
+import { sendDueNotifications, type OutgoingEmail } from '../../src/modules/notifications';
 import { transition, type OrderStatus } from '../../src/modules/orders';
+import { succeededPaymentOf } from '../../src/modules/payments';
+import { queueOwnerDailyReport } from '../../src/modules/reporting';
 import { fixedClock } from '../../src/shared/time';
 import { withTx } from '../../src/shared/tx';
 import {
@@ -17,6 +21,7 @@ import {
   DELIVERY_TOTAL,
   ID,
   NOON,
+  OPEN_ALL_WEEK,
   deliveryBody,
   putMenu,
   restoreMenuAndStore,
@@ -372,6 +377,75 @@ describe('GET /api/admin/reports/daily', () => {
     expect((await staff.call('GET', '/admin/reports/daily?date=2026-12-07')).status).toBe(401);
     for (const date of ['2026-12', '2026-02-30']) {
       expect((await report(date)).status).toBe(422);
+    }
+  });
+});
+
+describe("the owner's daily email (daily job)", () => {
+  /** 03:30 in Lagos on 8 Dec, when the daily job runs: the report is for Monday 7 Dec. */
+  const DAILY_RUN = fixedClock(new Date('2026-12-08T02:30:00Z'));
+  const OWNERS = ['owner@esweet.test', 'partner@esweet.test'];
+
+  const sendAll = async () => {
+    const sent: OutgoingEmail[] = [];
+    await sendDueNotifications(
+      conn.db,
+      { sendEmail: async (email) => void sent.push(email) },
+      {
+        customerEmail: customerEmailOf,
+        alertEmail: 'support@esweet.test',
+        ownerReportEmails: OWNERS,
+        paymentOf: succeededPaymentOf,
+        subjectTag: '[staging] ',
+      },
+    );
+    return sent.filter((email) => email.subject.includes('daily report'));
+  };
+
+  it("queues yesterday's report once however often the job runs, and sends it to every owner address", async () => {
+    await paidCounterOrder('2026-12-07T13:00:00Z');
+    await paidWebOrder(deliveryBody, '2026-12-07T15:00:00Z');
+    await paidCounterOrder('2026-12-08T09:00:00Z'); // the next day: not in this report
+
+    expect(await queueOwnerDailyReport(conn.db, DAILY_RUN)).toBe(1);
+    expect(await queueOwnerDailyReport(conn.db, DAILY_RUN)).toBe(0);
+    const rows = await conn.client.query<{ dedupe_key: string; user_id: string | null }>(
+      `select dedupe_key, user_id from notification_outbox where kind = 'owner_daily_report'`,
+    );
+    expect(rows.rows).toEqual([{ dedupe_key: 'daily_report:2026-12-07', user_id: null }]);
+
+    const sent = await sendAll();
+    expect(sent).toHaveLength(1);
+    const email = sent[0]!;
+    expect(email.to).toEqual(OWNERS);
+    expect(email.subject).toBe("[staging] e'sweet daily report: Mon 7 Dec 2026");
+    expect(email.text).toContain('Orders: 2');
+    expect(email.text).toContain(
+      `Sales: ₦${((PICKUP_TOTAL + DELIVERY_TOTAL) / 100).toLocaleString('en-US')}`,
+    );
+    // Totals only: no customer, phone, address or order code.
+    for (const personal of ['Ada', 'Obi', '8031234567', 'ES-', deliveryBody.address.street]) {
+      expect(email.text).not.toContain(personal);
+    }
+
+    expect(await queueOwnerDailyReport(conn.db, DAILY_RUN)).toBe(0);
+    expect(await sendAll()).toEqual([]);
+  });
+
+  it('still sends on a day with no orders', async () => {
+    expect(await queueOwnerDailyReport(conn.db, DAILY_RUN)).toBe(1);
+    const [email] = await sendAll();
+    expect(email?.text).toBe('No orders yesterday.');
+  });
+
+  it('says "Closed" when the store had no opening hours that day', async () => {
+    await setStore(conn.client, { hours: { ...OPEN_ALL_WEEK, mon: null } });
+    try {
+      expect(await queueOwnerDailyReport(conn.db, DAILY_RUN)).toBe(1);
+      const [email] = await sendAll();
+      expect(email?.text).toBe('Closed yesterday.');
+    } finally {
+      await setStore(conn.client);
     }
   });
 });

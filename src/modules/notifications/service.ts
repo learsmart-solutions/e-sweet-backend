@@ -104,6 +104,21 @@ export const cleanUpOutbox = (exec: Executor): Promise<number> =>
 export const countUnsentAlerts = (exec: Executor): Promise<number> =>
   countUnsent(exec, 'payment_needs_attention');
 
+/**
+ * Queues the owner's report for one Lagos day, written by the reporting module (totals only, no
+ * personal data). Keyed by the day, so a job that runs twice queues it once. True when queued.
+ */
+export const queueOwnerReport = (
+  exec: Executor,
+  report: { date: string; subject: string; text: string },
+): Promise<boolean> =>
+  insertMessage(exec, {
+    kind: 'owner_daily_report',
+    dedupeKey: `daily_report:${report.date}`,
+    userId: null,
+    payload: { date: report.date, subject: report.subject, text: report.text },
+  });
+
 const ALERT_TEXT: Record<AttentionReason, string> = {
   PAID_AFTER_EXPIRY:
     'The customer paid after the order had expired. The order did not go to the kitchen.',
@@ -154,6 +169,9 @@ export const compose = (
         subject: `Your e'sweet order ${code} is on its way`,
         text: `Your order ${code} has left the kitchen with our driver. Keep your phone close.`,
       };
+    case 'owner_daily_report':
+      // Written when it was queued (see queueOwnerReport).
+      return { subject: str(payload.subject), text: str(payload.text) };
     case 'payment_needs_attention': {
       const reason = str(payload.reason) as AttentionReason;
       const amount = num(payload.amountKobo);
@@ -195,12 +213,14 @@ export type PaidWith = {
 
 /**
  * What sending needs from outside this module: the customer's address (undefined if the account is
- * gone), the alert address (ALERT_EMAIL), an order's succeeded payment, and a subject tag for
- * alerts outside production (e.g. "[staging] ", empty in production).
+ * gone), the alert address (ALERT_EMAIL), the owners' addresses (OWNER_REPORT_EMAIL), an order's
+ * succeeded payment, and a subject tag for messages to the business outside production (e.g.
+ * "[staging] ", empty in production).
  */
 export type Recipients = {
   customerEmail: (exec: Executor, userId: string) => Promise<string | undefined>;
   alertEmail: string;
+  ownerReportEmails: readonly string[];
   paymentOf: (exec: Executor, orderId: string) => Promise<PaidWith | undefined>;
   subjectTag: string;
 };
@@ -245,11 +265,13 @@ const sendOne = async (
   message: OutboxRow,
 ): Promise<boolean> => {
   const to =
-    message.userId === null
-      ? recipients.alertEmail
-      : await recipients.customerEmail(db, message.userId);
-  if (!to) {
-    // The account was deleted since: nobody to tell.
+    message.kind === 'owner_daily_report'
+      ? recipients.ownerReportEmails
+      : message.userId === null
+        ? recipients.alertEmail
+        : await recipients.customerEmail(db, message.userId);
+  if (!to || to.length === 0) {
+    // The account was deleted since, or no owner address is set: nobody to tell.
     await finishMessage(db, message, 'skipped', 'NO_RECIPIENT');
     return false;
   }
@@ -270,7 +292,7 @@ const sendOne = async (
   const { subject, text } = compose(message.kind, payload);
   const email: OutgoingEmail = {
     to,
-    subject: isAlert(message) ? `${recipients.subjectTag}${subject}` : subject,
+    subject: message.userId === null ? `${recipients.subjectTag}${subject}` : subject,
     text,
     idempotencyKey: `notification-${message.id}`,
   };

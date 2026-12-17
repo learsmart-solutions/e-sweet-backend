@@ -6,6 +6,7 @@ export const NOTIFICATION_KINDS = [
   'order_ready_for_pickup',
   'order_out_for_delivery',
   'payment_needs_attention',
+  'owner_daily_report',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -40,7 +41,7 @@ export const notificationOutbox = pgTable(
   (t) => [
     check(
       'notification_outbox_kind_chk',
-      sql`${t.kind} in ('order_confirmed','order_ready_for_pickup','order_out_for_delivery','payment_needs_attention')`,
+      sql`${t.kind} in ('order_confirmed','order_ready_for_pickup','order_out_for_delivery','payment_needs_attention','owner_daily_report')`,
     ),
     check(
       'notification_outbox_status_chk',
@@ -49,7 +50,7 @@ export const notificationOutbox = pgTable(
     check('notification_outbox_attempts_chk', sql`${t.attempts} >= 0`),
     check(
       'notification_outbox_recipient_chk',
-      sql`(${t.kind} = 'payment_needs_attention') = (${t.userId} is null)`,
+      sql`(${t.kind} in ('payment_needs_attention','owner_daily_report')) = (${t.userId} is null)`,
     ),
     index('notification_outbox_due_idx')
       .on(t.nextAttemptAt)

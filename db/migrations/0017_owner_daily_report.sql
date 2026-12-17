@@ -1,0 +1,4 @@
+ALTER TABLE "notification_outbox" DROP CONSTRAINT "notification_outbox_kind_chk";--> statement-breakpoint
+ALTER TABLE "notification_outbox" DROP CONSTRAINT "notification_outbox_recipient_chk";--> statement-breakpoint
+ALTER TABLE "notification_outbox" ADD CONSTRAINT "notification_outbox_kind_chk" CHECK ("notification_outbox"."kind" in ('order_confirmed','order_ready_for_pickup','order_out_for_delivery','payment_needs_attention','owner_daily_report'));--> statement-breakpoint
+ALTER TABLE "notification_outbox" ADD CONSTRAINT "notification_outbox_recipient_chk" CHECK (("notification_outbox"."kind" in ('payment_needs_attention','owner_daily_report')) = ("notification_outbox"."user_id" is null));

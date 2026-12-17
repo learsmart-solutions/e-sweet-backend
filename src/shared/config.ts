@@ -25,6 +25,7 @@ export const CONFIG_KEYS = [
   'EMAIL_FROM',
   'EMAIL_REPLY_TO',
   'ALERT_EMAIL',
+  'OWNER_REPORT_EMAIL',
   'PAYSTACK_SECRET_KEY',
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
@@ -108,6 +109,28 @@ export const resendConfigOf = (env: unknown): { apiKey: string; from: string; re
   if (replyTo === undefined || replyTo === '') throw new ConfigError('EMAIL_REPLY_TO', 'missing');
   if (typeof replyTo !== 'string') throw new ConfigError('EMAIL_REPLY_TO', 'invalid');
   return { apiKey, from, replyTo };
+};
+
+/** A plain address check: something@something.something, no spaces. */
+const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+
+/**
+ * Who gets the owner's daily report (OWNER_REPORT_EMAIL): one address or several, comma-separated.
+ */
+export const ownerReportEmailsOf = (env: unknown): string[] => {
+  const value = read(env, 'OWNER_REPORT_EMAIL');
+  if (value !== undefined && typeof value !== 'string') {
+    throw new ConfigError('OWNER_REPORT_EMAIL', 'invalid');
+  }
+  const emails = (value ?? '')
+    .split(',')
+    .map((email) => email.trim())
+    .filter((email) => email !== '');
+  if (emails.length === 0) throw new ConfigError('OWNER_REPORT_EMAIL', 'missing');
+  if (!emails.every((email) => EMAIL.test(email))) {
+    throw new ConfigError('OWNER_REPORT_EMAIL', 'invalid');
+  }
+  return emails;
 };
 
 /**
