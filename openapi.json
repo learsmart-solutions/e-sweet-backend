@@ -61,6 +61,7 @@
                   "PROFILE_INCOMPLETE",
                   "INVITE_INVALID",
                   "ADDRESS_LIMIT_REACHED",
+                  "ADDRESS_LABEL_TAKEN",
                   "STORE_CLOSED",
                   "ITEM_UNAVAILABLE",
                   "ORDER_NOT_PAYABLE",
@@ -933,7 +934,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 30,
-            "description": "A name for it, e.g. Home or Work."
+            "description": "A name for it, e.g. Home or Work. Unique per customer, whatever the case."
           },
           "street": { "type": "string", "minLength": 1, "maxLength": 200 },
           "area": {
@@ -944,9 +945,8 @@
           },
           "state": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 50,
-            "description": "e.g. Ogun."
+            "default": "Ogun",
+            "description": "Only Ogun, in any case; left out, it is Ogun."
           },
           "directions": {
             "type": ["string", "null"],
@@ -958,7 +958,7 @@
             "description": "Make this the default. The first address is always the default."
           }
         },
-        "required": ["label", "street", "area", "state"],
+        "required": ["label", "street", "area"],
         "additionalProperties": false
       },
       "AddressPatch": {
@@ -968,7 +968,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 30,
-            "description": "A name for it, e.g. Home or Work."
+            "description": "A name for it, e.g. Home or Work. Unique per customer, whatever the case."
           },
           "street": { "type": "string", "minLength": 1, "maxLength": 200 },
           "area": {
@@ -979,9 +979,7 @@
           },
           "state": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 50,
-            "description": "e.g. Ogun."
+            "description": "Only Ogun, in any case; left out, it is Ogun."
           },
           "directions": {
             "type": ["string", "null"],
@@ -990,7 +988,7 @@
           },
           "isDefault": {
             "type": "boolean",
-            "description": "true makes it the default; false on the default leaves none."
+            "description": "true makes it the default. false is refused on the default (pick another default instead), so there is always exactly one."
           }
         },
         "additionalProperties": false
@@ -1206,7 +1204,7 @@
             "minItems": 1,
             "maxItems": 30
           },
-          "address": { "$ref": "#/components/schemas/DeliveryAddress" },
+          "address": { "$ref": "#/components/schemas/OrderAddress" },
           "phone": {
             "type": "string",
             "maxLength": 20,
@@ -1215,6 +1213,22 @@
           "kitchenNote": { "type": "string", "maxLength": 300 }
         },
         "required": ["fulfilmentType", "items"]
+      },
+      "OrderAddress": {
+        "allOf": [
+          { "$ref": "#/components/schemas/DeliveryAddress" },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "default": "Ogun",
+                "description": "Only Ogun, in any case; left out, it is Ogun."
+              },
+              "directions": { "type": ["string", "null"], "maxLength": 300 }
+            }
+          }
+        ]
       },
       "OrderList": {
         "type": "object",
@@ -3315,21 +3329,13 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
-          },
-          "403": {
-            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
           }
         }
       },
       "post": {
         "tags": ["Saved addresses"],
         "summary": "Save a delivery address",
-        "description": "The first address is always the default. isDefault true makes a later one the default instead. At most 10 per customer.",
+        "description": "The first address is always the default, and there is always exactly one. isDefault true makes a later one the default instead. state may be left out (Ogun, the only state we deliver in). Labels are unique per customer, whatever the case. At most 10.",
         "security": [{ "customerSession": [] }],
         "requestBody": {
           "required": true,
@@ -3365,7 +3371,7 @@
             }
           },
           "409": {
-            "description": "ADDRESS_LIMIT_REACHED: 10 saved already.",
+            "description": "ADDRESS_LIMIT_REACHED (10 saved already) or ADDRESS_LABEL_TAKEN (field label).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3373,7 +3379,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_ERROR",
+            "description": "VALIDATION_ERROR, e.g. a state other than Ogun.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3437,8 +3443,16 @@
               }
             }
           },
+          "409": {
+            "description": "ADDRESS_LABEL_TAKEN: another of their addresses has this label.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
           "422": {
-            "description": "VALIDATION_ERROR",
+            "description": "VALIDATION_ERROR, e.g. isDefault false on the default (pick another default instead).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3471,7 +3485,7 @@
             }
           },
           "403": {
-            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "description": "FORBIDDEN: not sent from one of our origins.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

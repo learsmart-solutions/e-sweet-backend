@@ -43,6 +43,37 @@ export const findAddress = async (
   return rows[0];
 };
 
+/** Whether the customer has another address with this label, compared without case. */
+export const labelInUse = async (
+  exec: Executor,
+  userId: string,
+  label: string,
+  exceptId?: string,
+): Promise<boolean> => {
+  const rows = await exec
+    .select({ id: addresses.id })
+    .from(addresses)
+    .where(
+      and(
+        eq(addresses.userId, userId),
+        sql`lower(${addresses.label}) = lower(${label})`,
+        exceptId === undefined ? undefined : ne(addresses.id, exceptId),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+};
+
+/** Whether the customer has a default address. */
+export const hasDefault = async (exec: Executor, userId: string): Promise<boolean> => {
+  const rows = await exec
+    .select({ id: addresses.id })
+    .from(addresses)
+    .where(and(eq(addresses.userId, userId), eq(addresses.isDefault, true)))
+    .limit(1);
+  return rows.length > 0;
+};
+
 export const countAddresses = async (exec: Executor, userId: string): Promise<number> => {
   const rows = await exec
     .select({ n: count() })

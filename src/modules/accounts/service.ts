@@ -6,7 +6,9 @@ import {
   countAddresses,
   deleteAddress,
   findAddress,
+  hasDefault,
   insertAddress,
+  labelInUse,
   listAddresses,
   lockCustomerAddresses,
   promoteNewestToDefault,
@@ -43,15 +45,17 @@ const toAddress = (row: AddressRow): Address => ({
 });
 
 const notFound = () => new AppError('NOT_FOUND', { message: 'Address not found.' });
+const labelTaken = () => new AppError('ADDRESS_LABEL_TAKEN', { field: 'label' });
 
 /** The customer's saved addresses: the default first, then the newest. */
 export const listMyAddresses = async (db: Db, userId: string): Promise<Address[]> =>
   (await listAddresses(db, userId)).map(toAddress);
 
 /**
- * Saves a new address. The first one is always the default; a later one becomes the default
- * when isDefault is true, and the old default stops being one. At most MAX_ADDRESSES
- * (ADDRESS_LIMIT_REACHED). Fields must already be validated (AddressBody).
+ * Saves a new address. Whenever the customer has any addresses, exactly one is the default: the
+ * first one always is, and a later one becomes it when isDefault is true (the old one stops being
+ * it). Labels are unique per customer whatever the case (ADDRESS_LABEL_TAKEN). At most
+ * MAX_ADDRESSES (ADDRESS_LIMIT_REACHED). Fields must already be validated (AddressBody).
  */
 export const addAddress = async (
   db: Db,
@@ -65,7 +69,8 @@ export const addAddress = async (
     await lockCustomerAddresses(tx, userId);
     const existing = await countAddresses(tx, userId);
     if (existing >= MAX_ADDRESSES) throw new AppError('ADDRESS_LIMIT_REACHED');
-    const isDefault = existing === 0 || input.isDefault === true;
+    if (await labelInUse(tx, userId, input.label)) throw labelTaken();
+    const isDefault = input.isDefault === true || !(await hasDefault(tx, userId));
     if (isDefault) await clearDefault(tx, userId);
     const fields: AddressFields = {
       label: input.label,
@@ -79,7 +84,9 @@ export const addAddress = async (
 
 /**
  * Changes any fields of one of the customer's addresses (NOT_FOUND for anyone else's).
- * isDefault true makes it the default; false on the default leaves the customer with none.
+ * isDefault true makes it the default. false on the default is a VALIDATION_ERROR, so the
+ * customer always keeps exactly one; false on any other address changes nothing. A label another
+ * of their addresses uses is ADDRESS_LABEL_TAKEN.
  */
 export const editAddress = async (
   db: Db,
@@ -89,7 +96,17 @@ export const editAddress = async (
 ): Promise<Address> =>
   withTx(db, async (tx) => {
     await lockCustomerAddresses(tx, userId);
-    if (!(await findAddress(tx, userId, id))) throw notFound();
+    const current = await findAddress(tx, userId, id);
+    if (!current) throw notFound();
+    if (change.isDefault === false && current.isDefault) {
+      throw new AppError('VALIDATION_ERROR', {
+        field: 'isDefault',
+        message: 'Choose another address as your default instead.',
+      });
+    }
+    if (change.label !== undefined && (await labelInUse(tx, userId, change.label, id))) {
+      throw labelTaken();
+    }
     if (change.isDefault === true) await clearDefault(tx, userId, id);
     const row = await updateAddress(tx, userId, id, change);
     if (!row) throw notFound();

@@ -73,8 +73,8 @@ const added = async (cookie: string, body: unknown) => {
   expect(res.status).toBe(201);
   return (await res.json()) as Address;
 };
-const patch = (cookie: string, id: string, body: unknown) =>
-  client.call('PATCH', `/me/addresses/${id}`, { cookie, body });
+const patch = (cookie: string, id: string, body: unknown, c: CustomerClient = client) =>
+  c.call('PATCH', `/me/addresses/${id}`, { cookie, body });
 const remove = (cookie: string, id: string) =>
   client.call('DELETE', `/me/addresses/${id}`, { cookie });
 const defaultsOf = async (userId: string) =>
@@ -91,13 +91,37 @@ describe('who may use the address routes', () => {
     expect((await client.call('POST', '/me/addresses', { body: HOME })).status).toBe(401);
   });
 
-  it('needs a complete profile: PROFILE_INCOMPLETE until names and a phone are set', async () => {
+  it('saving and changing need a complete profile: PROFILE_INCOMPLETE until names and a phone', async () => {
     const who = await verifiedCustomer(client, email);
 
-    for (const res of [await list(who.cookie), await add(who.cookie, HOME)]) {
-      expect(res.status).toBe(403);
-      expect((await errorOf(res)).code).toBe('PROFILE_INCOMPLETE');
-    }
+    const res = await add(who.cookie, HOME);
+
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('PROFILE_INCOMPLETE');
+  });
+
+  it('listing and deleting need only a session, so an incomplete profile keeps access to its own', async () => {
+    const who = await completeCustomer();
+    const home = await added(who.cookie, HOME);
+    // The same customer, now short of a verified phone: the profile is incomplete.
+    const strict = customerClient(
+      { email, google: new FakeGoogle() },
+      { REQUIRE_PHONE_VERIFIED: 'true' },
+    );
+
+    expect((await patch(who.cookie, home.id, { label: 'Flat' }, strict)).status).toBe(403);
+    const listed = await list(who.cookie, strict);
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { addresses: Address[] }).addresses).toHaveLength(1);
+    expect(
+      (await strict.call('DELETE', `/me/addresses/${home.id}`, { cookie: who.cookie })).status,
+    ).toBe(204);
+    expect(await listOf(who.cookie)).toEqual([]);
+  });
+
+  it('GET without a session is 401, never a profile or origin error', async () => {
+    const res = await client.call('GET', '/me/addresses', { origin: null, secFetchSite: null });
+    expect(res.status).toBe(401);
   });
 
   it('with REQUIRE_PHONE_VERIFIED=true, an unverified phone is not enough', async () => {
@@ -204,13 +228,46 @@ describe('GET and POST /me/addresses', () => {
     ['street', { ...HOME, street: 'x'.repeat(201) }],
     ['street', { label: 'Home', area: 'Ota', state: 'Ogun' }],
     ['area', { ...HOME, area: '' }],
-    ['state', { ...HOME, state: 'x'.repeat(51) }],
     ['directions', { ...HOME, directions: 'x'.repeat(301) }],
   ])('refuses a bad %s with VALIDATION_ERROR on that field', async (field, body) => {
     const who = await completeCustomer();
     const res = await add(who.cookie, body);
     expect(res.status).toBe(422);
     expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field });
+  });
+
+  it('state may be left out: it is Ogun, the only state we deliver in', async () => {
+    const who = await completeCustomer();
+    const noState: Record<string, unknown> = { ...WORK };
+    delete noState.state;
+    expect((await added(who.cookie, noState)).state).toBe('Ogun');
+    expect((await added(who.cookie, { ...HOME, state: ' OGUN ' })).state).toBe('Ogun');
+  });
+
+  it.each(['Lagos', 'Oyo', ''])('refuses the state %j: we only deliver in Ogun', async (state) => {
+    const who = await completeCustomer();
+    const res = await add(who.cookie, { ...HOME, state });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field: 'state' });
+    expect(await listOf(who.cookie)).toEqual([]);
+  });
+
+  it('a label the customer already uses, in any case, is ADDRESS_LABEL_TAKEN', async () => {
+    const who = await completeCustomer();
+    await added(who.cookie, HOME);
+
+    const res = await add(who.cookie, { ...WORK, label: ' home ' });
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({ code: 'ADDRESS_LABEL_TAKEN', field: 'label' });
+    expect(await listOf(who.cookie)).toHaveLength(1);
+  });
+
+  it('two customers may both have a Home', async () => {
+    const ada = await completeCustomer();
+    const bola = await completeCustomer();
+    await added(ada.cookie, HOME);
+    await added(bola.cookie, HOME);
   });
 
   it('refuses unknown fields (the customer can never pick the user)', async () => {
@@ -274,13 +331,57 @@ describe('PATCH /me/addresses/{id}', () => {
     expect(byId).toEqual({ [home.id]: false, [work.id]: true });
   });
 
-  it('isDefault false on the default leaves no default', async () => {
+  it('isDefault false on the default is refused on isDefault: there is always exactly one', async () => {
+    const who = await completeCustomer();
+    const home = await added(who.cookie, HOME);
+    await added(who.cookie, WORK);
+
+    const res = await patch(who.cookie, home.id, { label: 'Flat', isDefault: false });
+
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field: 'isDefault' });
+    const all = await listOf(who.cookie);
+    expect(all.filter((a) => a.isDefault).map((a) => a.id)).toEqual([home.id]);
+    expect(all.find((a) => a.id === home.id)!.label).toBe('Home');
+  });
+
+  it('isDefault false on an address that is not the default changes nothing', async () => {
+    const who = await completeCustomer();
+    const home = await added(who.cookie, HOME);
+    const work = await added(who.cookie, WORK);
+
+    const res = await patch(who.cookie, work.id, { isDefault: false });
+
+    expect(res.status).toBe(200);
+    expect(await defaultsOf(who.id)).toBe(1);
+    expect((await listOf(who.cookie))[0]!.id).toBe(home.id);
+  });
+
+  it('a label another of their addresses uses is ADDRESS_LABEL_TAKEN; its own label in a new case is fine', async () => {
+    const who = await completeCustomer();
+    const home = await added(who.cookie, HOME);
+    const work = await added(who.cookie, WORK);
+
+    const res = await patch(who.cookie, work.id, { label: ' HOME ' });
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({ code: 'ADDRESS_LABEL_TAKEN', field: 'label' });
+    const recased = await patch(who.cookie, home.id, { label: 'HOME' });
+    expect(recased.status).toBe(200);
+    expect(((await recased.json()) as Address).label).toBe('HOME');
+  });
+
+  it('state can only be changed to Ogun', async () => {
     const who = await completeCustomer();
     const home = await added(who.cookie, HOME);
 
-    await patch(who.cookie, home.id, { isDefault: false });
+    const res = await patch(who.cookie, home.id, { state: 'Lagos' });
 
-    expect((await listOf(who.cookie)).every((a) => !a.isDefault)).toBe(true);
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field: 'state' });
+    expect(
+      ((await (await patch(who.cookie, home.id, { state: 'ogun' })).json()) as Address).state,
+    ).toBe('Ogun');
   });
 
   it("another customer's address is NOT_FOUND, and stays as it was", async () => {
@@ -351,6 +452,15 @@ describe('addresses under concurrent requests', () => {
 
     expect(results.every((res) => res.status === 201)).toBe(true);
     expect(await defaultsOf(who.id)).toBe(1);
+  });
+
+  it('the same label saved five times at once is kept once', async () => {
+    const who = await completeCustomer();
+
+    const results = await Promise.all(Array.from({ length: 5 }, () => add(who.cookie, HOME)));
+
+    expect(results.map((res) => res.status).sort()).toEqual([201, 409, 409, 409, 409]);
+    expect(await listOf(who.cookie)).toHaveLength(1);
   });
 
   it('twelve saved at once stop at 10', async () => {

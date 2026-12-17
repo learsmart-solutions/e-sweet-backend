@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { DELIVERY_STATE, DeliveryStateInput } from '../orders';
 
 const text = (max: number, what: string) =>
   z
@@ -17,15 +18,17 @@ const directions = z
   .openapi({ description: 'Landmarks or how to find it. Empty or null clears it.' });
 
 const fields = {
-  label: text(30, 'label').openapi({ description: 'A name for it, e.g. Home or Work.' }),
+  label: text(30, 'label').openapi({
+    description: 'A name for it, e.g. Home or Work. Unique per customer, whatever the case.',
+  }),
   street: text(200, 'street address'),
   area: text(100, 'area').openapi({ description: 'e.g. Sango Otta.' }),
-  state: text(50, 'state').openapi({ description: 'e.g. Ogun.' }),
 };
 
 export const AddressBody = z
   .strictObject({
     ...fields,
+    state: DeliveryStateInput.default(DELIVERY_STATE),
     directions: directions.optional(),
     isDefault: z.boolean().optional().openapi({
       description: 'Make this the default. The first address is always the default.',
@@ -38,11 +41,16 @@ export const AddressPatchBody = z
     label: fields.label.optional(),
     street: fields.street.optional(),
     area: fields.area.optional(),
-    state: fields.state.optional(),
+    state: DeliveryStateInput.optional(),
     directions: directions.optional(),
-    isDefault: z.boolean().optional().openapi({
-      description: 'true makes it the default; false on the default leaves none.',
-    }),
+    isDefault: z
+      .boolean()
+      .optional()
+      .openapi({
+        description:
+          'true makes it the default. false is refused on the default (pick another default ' +
+          'instead), so there is always exactly one.',
+      }),
   })
   .refine((body) => Object.keys(body).length > 0, 'Send at least one field.')
   .openapi('AddressPatch');

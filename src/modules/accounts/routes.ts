@@ -21,6 +21,7 @@ const unauthenticated = errorResponse('UNAUTHENTICATED');
 const incomplete = errorResponse(
   'PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).',
 );
+const forbidden = errorResponse('FORBIDDEN: not sent from one of our origins.');
 const notFound = errorResponse(
   "NOT_FOUND: no such address on this account (also another customer's).",
 );
@@ -31,12 +32,11 @@ const listRoute = createRoute({
   tags,
   summary: "The customer's saved addresses, the default first",
   security: sessionAuth,
-  // Signed in with a complete profile (handoff §2), like placing an order.
-  middleware: [requireCustomer(), requireCompleteProfile()] as const,
+  // Signed in is enough: a customer whose profile became incomplete still sees their own.
+  middleware: [requireCustomer()] as const,
   responses: {
     200: json(AddressListSchema, 'Saved addresses (possibly none).'),
     401: unauthenticated,
-    403: incomplete,
   },
 });
 
@@ -46,8 +46,9 @@ const createAddressRoute = createRoute({
   tags,
   summary: 'Save a delivery address',
   description:
-    'The first address is always the default. isDefault true makes a later one the default ' +
-    'instead. At most 10 per customer.',
+    'The first address is always the default, and there is always exactly one. isDefault true ' +
+    'makes a later one the default instead. state may be left out (Ogun, the only state we ' +
+    'deliver in). Labels are unique per customer, whatever the case. At most 10.',
   security: sessionAuth,
   // Signed in with a complete profile (handoff §2), like placing an order.
   middleware: [requireCustomer(), requireCompleteProfile()] as const,
@@ -56,8 +57,10 @@ const createAddressRoute = createRoute({
     201: json(AddressSchema, 'Saved.'),
     401: unauthenticated,
     403: incomplete,
-    409: errorResponse('ADDRESS_LIMIT_REACHED: 10 saved already.'),
-    422: errorResponse('VALIDATION_ERROR'),
+    409: errorResponse(
+      'ADDRESS_LIMIT_REACHED (10 saved already) or ADDRESS_LABEL_TAKEN (field label).',
+    ),
+    422: errorResponse('VALIDATION_ERROR, e.g. a state other than Ogun.'),
   },
 });
 
@@ -75,7 +78,10 @@ const patchAddressRoute = createRoute({
     401: unauthenticated,
     403: incomplete,
     404: notFound,
-    422: errorResponse('VALIDATION_ERROR'),
+    409: errorResponse('ADDRESS_LABEL_TAKEN: another of their addresses has this label.'),
+    422: errorResponse(
+      'VALIDATION_ERROR, e.g. isDefault false on the default (pick another default instead).',
+    ),
   },
 });
 
@@ -86,13 +92,13 @@ const deleteAddressRoute = createRoute({
   summary: 'Delete a saved address',
   description: 'Deleting the default makes the newest remaining address the default.',
   security: sessionAuth,
-  // Signed in with a complete profile (handoff §2), like placing an order.
-  middleware: [requireCustomer(), requireCompleteProfile()] as const,
+  // Signed in is enough: a customer whose profile became incomplete can still delete their own.
+  middleware: [requireCustomer()] as const,
   request: { params: AddressIdParam },
   responses: {
     204: { description: 'Deleted.' },
     401: unauthenticated,
-    403: incomplete,
+    403: forbidden,
     404: notFound,
     422: errorResponse('VALIDATION_ERROR: the id is not a UUID.'),
   },
