@@ -23,6 +23,7 @@ import {
   insertCategory,
   insertMenuItem,
   listActiveMenuRows,
+  listActiveOptionRows,
   listAllForAdmin,
   listPricingRows,
   lockCategory,
@@ -37,15 +38,53 @@ import {
   type MenuItemChanges,
   type MenuItemRow,
   type MenuRow,
+  type OptionRow,
   type PricingRow,
 } from './repo';
+
+type OptionGroup = Menu['categories'][number]['items'][number]['optionGroups'][number];
+
+/** Each dish's option groups from rows already in display order; sold out means today in Lagos. */
+const groupOptions = (rows: readonly OptionRow[], today: string): Map<string, OptionGroup[]> => {
+  const byItem = new Map<string, OptionGroup[]>();
+  for (const row of rows) {
+    let groups = byItem.get(row.menuItemId);
+    if (!groups) byItem.set(row.menuItemId, (groups = []));
+    let group = groups.at(-1);
+    if (group?.id !== row.groupId) {
+      group = {
+        id: row.groupId,
+        slug: row.groupSlug,
+        label: row.groupLabel,
+        min: row.minPicks,
+        max: row.maxPicks,
+        options: [],
+      };
+      groups.push(group);
+    }
+    if (row.optionId !== null) {
+      group.options.push({
+        id: row.optionId,
+        name: row.optionName!,
+        priceKobo: row.priceKobo!,
+        available: row.soldOutOn !== today,
+      });
+    }
+  }
+  return byItem;
+};
 
 /**
  * Groups rows (already in display order) into categories. An item is sold out today only when
  * its date is today in Lagos; yesterday's date means it is available again. Categories with no
- * active items are left out.
+ * active items are left out. Each item carries its option groups (empty when it has none).
  */
-export const buildMenu = (rows: readonly MenuRow[], today: string): Menu => {
+export const buildMenu = (
+  rows: readonly MenuRow[],
+  today: string,
+  optionRows: readonly OptionRow[] = [],
+): Menu => {
+  const options = groupOptions(optionRows, today);
   const categories: Menu['categories'] = [];
   for (const row of rows) {
     let category = categories.at(-1);
@@ -63,13 +102,16 @@ export const buildMenu = (rows: readonly MenuRow[], today: string): Menu => {
       category: row.categoryName,
       image: row.imageUrl,
       soldOutToday: row.soldOutOn === today,
+      optionGroups: options.get(row.itemId) ?? [],
     });
   }
   return { categories };
 };
 
-export const getMenu = async (db: Executor, clock: Clock): Promise<Menu> =>
-  buildMenu(await listActiveMenuRows(db), lagosDate(clock.now()));
+export const getMenu = async (db: Executor, clock: Clock): Promise<Menu> => {
+  const [rows, optionRows] = [await listActiveMenuRows(db), await listActiveOptionRows(db)];
+  return buildMenu(rows, lagosDate(clock.now()), optionRows);
+};
 
 /** Menu items by id, with what checkout needs to price them; unknown ids are left out. */
 export const itemsForPricing = (db: Executor, ids: readonly string[]): Promise<PricingRow[]> =>

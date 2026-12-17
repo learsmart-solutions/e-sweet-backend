@@ -113,6 +113,13 @@
       "when": 1796919264343,
       "tag": "0015_staff_role_names",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797490589896,
+      "tag": "0016_plate_options",
+      "breakpoints": true
     }
   ]
 }

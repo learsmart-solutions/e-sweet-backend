@@ -1,6 +1,35 @@
 import { z } from '@hono/zod-openapi';
 import { MAX_KOBO } from '../../shared/money';
 
+export const MenuOptionSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string(),
+    priceKobo: z
+      .number()
+      .int()
+      .openapi({ description: "Integer kobo added to the dish's price; 0 for the default." }),
+    available: z
+      .boolean()
+      .openapi({ description: 'False while sold out for the current Lagos day.' }),
+  })
+  .openapi('MenuOption');
+
+export const OptionGroupSchema = z
+  .object({
+    id: z.uuid(),
+    slug: z.string().openapi({ example: 'protein' }),
+    label: z.string().openapi({ example: 'Protein' }),
+    min: z.number().int().openapi({ description: 'Picks required: 0 means optional.' }),
+    max: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'Most picks allowed; null means no limit.' }),
+    options: z.array(MenuOptionSchema),
+  })
+  .openapi('OptionGroup');
+
 export const MenuItemSchema = z
   .object({
     id: z.uuid(),
@@ -15,6 +44,9 @@ export const MenuItemSchema = z
     image: z.string().nullable(),
     soldOutToday: z.boolean().openapi({
       description: 'Sold out for the current Lagos day. Clears itself at Lagos midnight.',
+    }),
+    optionGroups: z.array(OptionGroupSchema).openapi({
+      description: 'Choices for this dish (e.g. Protein, Sides), in display order. Empty: none.',
     }),
   })
   .openapi('MenuItem');
@@ -46,6 +78,23 @@ export const MenuSchema = z.object({ categories: z.array(MenuCategorySchema) }).
             category: 'Rice & Pasta',
             image: null,
             soldOutToday: false,
+            optionGroups: [
+              {
+                id: '5d0a8f3e-2c61-4b9e-8f27-1a3c5e7d9b02',
+                slug: 'protein',
+                label: 'Protein',
+                min: 1,
+                max: 1,
+                options: [
+                  {
+                    id: '9e4b2d71-6f08-4c3a-a5e9-7b1d3f6c8a24',
+                    name: 'Turkey',
+                    priceKobo: 50000,
+                    available: true,
+                  },
+                ],
+              },
+            ],
           },
         ],
       },
