@@ -57,6 +57,7 @@
                   "PHONE_TAKEN",
                   "PHONE_REQUIRED",
                   "PHONE_ALREADY_VERIFIED",
+                  "USE_CHANGE_PHONE",
                   "INVALID_PHONE",
                   "REFERRAL_CODE_INVALID",
                   "REFERRAL_CODE_LOCKED",
@@ -3178,7 +3179,7 @@
             }
           },
           "409": {
-            "description": "PHONE_TAKEN (verified on another account) or REFERRAL_CODE_LOCKED.",
+            "description": "PHONE_TAKEN (verified on another account), USE_CHANGE_PHONE (the current number is verified: replace it through Change phone) or REFERRAL_CODE_LOCKED.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

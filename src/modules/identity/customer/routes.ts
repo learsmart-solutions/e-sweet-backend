@@ -242,7 +242,10 @@ const patchMeRoute = createRoute({
     200: json(CustomerSchema, 'The updated customer.'),
     401: errorResponse('UNAUTHENTICATED'),
     403: forbidden,
-    409: errorResponse('PHONE_TAKEN (verified on another account) or REFERRAL_CODE_LOCKED.'),
+    409: errorResponse(
+      'PHONE_TAKEN (verified on another account), USE_CHANGE_PHONE (the current number is ' +
+        'verified: replace it through Change phone) or REFERRAL_CODE_LOCKED.',
+    ),
     422: errorResponse('VALIDATION_ERROR, INVALID_PHONE or REFERRAL_CODE_INVALID.'),
   },
 });

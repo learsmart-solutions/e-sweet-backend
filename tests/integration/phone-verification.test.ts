@@ -342,14 +342,20 @@ describe('POST /me/phone/verify', () => {
     expect((await me(second.cookie)).phoneVerified).toBe(false);
   });
 
-  it('a new phone set after verifying is not verified', async () => {
+  it('PATCH /me cannot replace a verified number (USE_CHANGE_PHONE); the same number is a no-op', async () => {
     const { cookie } = await customerWithPhone();
     await client.sendPhoneCode(cookie);
     await client.verifyPhone(cookie, sms.lastCode(PHONE));
 
-    await client.updateMe(cookie, { phone: '0805 987 6543' });
+    const res = await client.updateMe(cookie, { firstName: 'Adaeze', phone: '0805 987 6543' });
 
-    expect(await me(cookie)).toMatchObject({ phone: OTHER_PHONE, phoneVerified: false });
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({ code: 'USE_CHANGE_PHONE', field: 'phone' });
+    // All or nothing: the name in the same request is not saved either.
+    expect(await me(cookie)).toMatchObject({ phone: PHONE, phoneVerified: true });
+    const same = await client.updateMe(cookie, { phone: '+234 803 123 4567' });
+    expect(same.status).toBe(200);
+    expect(await same.json()).toMatchObject({ phone: PHONE, phoneVerified: true });
   });
 });
 
@@ -366,6 +372,29 @@ describe('phone codes under concurrent requests', () => {
     expect(results.every((res) => res.status === 400)).toBe(true);
     expect((await client.verifyPhone(cookie, code)).status).toBe(400);
     expect((await me(cookie)).phoneVerified).toBe(false);
+  });
+
+  it('two customers verifying the same number at once: one gets it, the other PHONE_TAKEN', async () => {
+    const first = await customerWithPhone();
+    const second = await customerWithPhone();
+    await client.sendPhoneCode(first.cookie);
+    const firstCode = sms.lastCode(PHONE);
+    await client.sendPhoneCode(second.cookie);
+    const secondCode = sms.lastCode(PHONE);
+
+    const results = await Promise.all([
+      client.verifyPhone(first.cookie, firstCode),
+      client.verifyPhone(second.cookie, secondCode),
+    ]);
+
+    expect(results.map((res) => res.status).sort()).toEqual([200, 409]);
+    const loser = results.find((res) => res.status === 409)!;
+    expect(await errorOf(loser)).toMatchObject({ code: 'PHONE_TAKEN', field: 'phone' });
+    const { rows } = await conn.client.query<{ n: number }>(
+      'select count(*)::int as n from users where phone = $1 and phone_verified_at is not null',
+      [PHONE],
+    );
+    expect(rows[0]!.n).toBe(1);
   });
 
   it('the right code sent twice at once works once: one 200, one 400', async () => {

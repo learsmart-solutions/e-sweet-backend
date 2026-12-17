@@ -646,7 +646,8 @@ export type ProfilePatch = {
 
 /**
  * Sets names, phone and the referral code, all or nothing. The phone is stored as +234...; a new
- * number is not verified, and one verified on another account is PHONE_TAKEN. The referral code
+ * number is not verified, and one verified on another account is PHONE_TAKEN. A verified number
+ * can't be replaced here (USE_CHANGE_PHONE); sending the same number again changes nothing. The referral code
  * must be another customer's (REFERRAL_CODE_INVALID) and can be set once (REFERRAL_CODE_LOCKED).
  * Names must already be validated (MePatchBody).
  */
@@ -668,6 +669,11 @@ export const updateProfile = async (
         const phone = normaliseNigerianPhone(patch.phone);
         if (!phone) throw new AppError('INVALID_PHONE', { field: 'phone' });
         if (phone !== current.phone) {
+          // A verified number is only replaced through Change phone, which keeps it until the
+          // new one is verified: typing a new number here must not drop it.
+          if (current.phoneVerifiedAt !== null) {
+            throw new AppError('USE_CHANGE_PHONE', { field: 'phone' });
+          }
           if (await phoneVerifiedElsewhere(tx, phone, id)) {
             throw new AppError('PHONE_TAKEN', { field: 'phone' });
           }
