@@ -60,6 +60,7 @@
                   "REFERRAL_CODE_LOCKED",
                   "PROFILE_INCOMPLETE",
                   "INVITE_INVALID",
+                  "NEEDS_PASSWORD",
                   "STORE_CLOSED",
                   "ITEM_UNAVAILABLE",
                   "ORDER_NOT_PAYABLE",
@@ -887,6 +888,20 @@
             "description": "Another customer's code, shaped ABC-12X. Settable once."
           }
         },
+        "additionalProperties": false
+      },
+      "PasswordChangeRequest": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Required when the account has a password; left out to set a first password."
+          },
+          "newPassword": { "type": "string", "minLength": 8, "maxLength": 128 }
+        },
+        "required": ["newPassword"],
         "additionalProperties": false
       },
       "Quote": {
@@ -3179,6 +3194,105 @@
           },
           "422": {
             "description": "VALIDATION_ERROR, INVALID_PHONE or REFERRAL_CODE_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/password": {
+      "post": {
+        "tags": ["Customer security"],
+        "summary": "Change the password, or set one on a Google-only account",
+        "description": "With a password: send currentPassword and newPassword. Google-only (providers has no \"password\"): send newPassword only. Every other session ends; this one stays signed in.",
+        "security": [{ "customerSession": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PasswordChangeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; providers now includes \"password\".",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Customer" }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_CREDENTIALS (wrong current password, field currentPassword) or UNAUTHENTICATED.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: newPassword breaks the rules, or currentPassword is missing.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED, with Retry-After in seconds.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/identities/google": {
+      "delete": {
+        "tags": ["Customer security"],
+        "summary": "Disconnect Google sign-in (needs a password on the account)",
+        "security": [{ "customerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Disconnected (also when it already was).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Customer" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "NEEDS_PASSWORD: set a password first (POST /me/password).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

@@ -78,7 +78,7 @@ const RESET_OTP = 'forget-password';
 type CodeAction = 'signup' | 'resend' | 'forgot';
 
 /** HMACs of the email and IP network under a key derived for customer counters. */
-const counterKeys = async (secret: string, email: string, ip: string) => {
+export const counterKeys = async (secret: string, email: string, ip: string) => {
   const key = await deriveSecret(secret, 'customer-counters');
   return {
     email: await keyedHash(key, `email:${email}`),
@@ -567,19 +567,23 @@ export const logOut = async (ctx: CustomerContext, headers: Headers): Promise<st
 };
 
 /**
- * The customer behind the session cookie, or null. A session used after a day is pushed to 30
- * days from now; setCookies then carries the renewed cookie.
+ * The customer behind the session cookie, and that session's id, or null. A session used after a
+ * day is pushed to 30 days from now; setCookies then carries the renewed cookie.
  */
 export const authenticateCustomer = async (
   ctx: CustomerContext,
   headers: Headers,
-): Promise<{ customer: Customer; setCookies: string[] } | null> => {
+): Promise<{ customer: Customer; sessionId: string; setCookies: string[] } | null> => {
   const auth = await authFor(ctx);
   const result = await auth.api.getSession({ headers, returnHeaders: true });
   if (!result.response) return null;
   const row = await findCustomer(ctx.db, result.response.user.id);
   if (!row) return null;
-  return { customer: toCustomer(row), setCookies: result.headers.getSetCookie() };
+  return {
+    customer: toCustomer(row),
+    sessionId: result.response.session.id,
+    setCookies: result.headers.getSetCookie(),
+  };
 };
 
 const toCustomer = (row: CustomerRow): Customer => ({

@@ -13,6 +13,7 @@ import {
   GoogleBody,
   LoginBody,
   MePatchBody,
+  PasswordChangeBody,
   PasswordResetSchema,
   ResetPasswordBody,
   ResetTokenSchema,
@@ -37,6 +38,7 @@ import {
   type RequestFacts,
 } from './service';
 import type { EmailSender } from './email';
+import { changePassword, disconnectGoogle } from './security';
 import type { GoogleIdTokenVerifier } from './google';
 
 /** Outside services, resolved per request from the Worker's env (fakes in tests). */
@@ -243,6 +245,45 @@ const patchMeRoute = createRoute({
   },
 });
 
+const passwordRoute = createRoute({
+  method: 'post',
+  path: '/me/password',
+  tags: ['Customer security'],
+  summary: 'Change the password, or set one on a Google-only account',
+  description:
+    'With a password: send currentPassword and newPassword. Google-only (providers has no ' +
+    '"password"): send newPassword only. Every other session ends; this one stays signed in.',
+  security: sessionAuth,
+  middleware: [requireCustomer()] as const,
+  request: { body: jsonBody(PasswordChangeBody) },
+  responses: {
+    200: json(CustomerSchema, 'Saved; providers now includes "password".'),
+    401: errorResponse(
+      'INVALID_CREDENTIALS (wrong current password, field currentPassword) or UNAUTHENTICATED.',
+    ),
+    403: forbidden,
+    422: errorResponse(
+      'VALIDATION_ERROR: newPassword breaks the rules, or currentPassword is missing.',
+    ),
+    429: limited,
+  },
+});
+
+const disconnectGoogleRoute = createRoute({
+  method: 'delete',
+  path: '/me/identities/google',
+  tags: ['Customer security'],
+  summary: 'Disconnect Google sign-in (needs a password on the account)',
+  security: sessionAuth,
+  middleware: [requireCustomer()] as const,
+  responses: {
+    200: json(CustomerSchema, 'Disconnected (also when it already was).'),
+    401: errorResponse('UNAUTHENTICATED'),
+    403: forbidden,
+    409: errorResponse('NEEDS_PASSWORD: set a password first (POST /me/password).'),
+  },
+});
+
 const requestFacts = (c: Context<AppEnv>): RequestFacts => ({
   // Cloudflare always sets it in front of the Worker; 'unknown' shares one strict bucket.
   ip: c.req.header('CF-Connecting-IP') ?? 'unknown',
@@ -270,7 +311,7 @@ export const customerRoutes = (deps: CustomerDeps) => {
   });
 
   // Scoped to these paths: the router is mounted at /api, next to other modules' routes.
-  for (const path of ['/auth/*', '/me']) {
+  for (const path of ['/auth/*', '/me', '/me/*']) {
     routes.use(path, noStore);
     routes.use(path, csrf());
   }
@@ -345,6 +386,18 @@ export const customerRoutes = (deps: CustomerDeps) => {
   routes.openapi(patchMeRoute, async (c) => {
     const ctx = await customerContext(c);
     return c.json(await updateProfile(ctx, c.var.customer!.id, c.req.valid('json')), 200);
+  });
+
+  routes.openapi(passwordRoute, async (c) => {
+    const ctx = await customerContext(c);
+    const customer = c.var.customer!;
+    const who = { userId: customer.id, email: customer.email, sessionId: c.var.customerSessionId! };
+    return c.json(await changePassword(ctx, requestFacts(c), who, c.req.valid('json')), 200);
+  });
+
+  routes.openapi(disconnectGoogleRoute, async (c) => {
+    const ctx = await customerContext(c);
+    return c.json(await disconnectGoogle(ctx, c.var.customer!.id), 200);
   });
 
   return routes;

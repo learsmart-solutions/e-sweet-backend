@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../../shared/tx';
-import { userAccounts, users, userVerifications } from './tables';
+import { userAccounts, userSessions, users, userVerifications } from './tables';
 
 // ---- Fixed windows (auth_rate_limits): code waits, hourly caps, code tries ---------------------
 
@@ -383,4 +383,55 @@ export const phoneVerifiedElsewhere = async (
     .where(and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt), ne(users.id, userId)))
     .limit(1);
   return rows.length > 0;
+};
+
+// ---- Password and sign-in methods -----------------------------------------------------------
+
+/** The password hash of the customer's password ("credential") account, or undefined if none. */
+export const findPasswordHash = async (
+  exec: Executor,
+  userId: string,
+): Promise<string | undefined> => {
+  const rows = await exec
+    .select({ password: userAccounts.password })
+    .from(userAccounts)
+    .where(and(eq(userAccounts.userId, userId), eq(userAccounts.providerId, 'credential')))
+    .limit(1);
+  return rows[0]?.password ?? undefined;
+};
+
+/**
+ * Sets the password, creating the password account for a Google-only customer (Better Auth keys
+ * it by the user's own id, as sign-up does).
+ */
+export const savePassword = async (tx: Tx, userId: string, passwordHash: string): Promise<void> => {
+  await tx
+    .insert(userAccounts)
+    .values({ userId, accountId: userId, providerId: 'credential', password: passwordHash })
+    .onConflictDoUpdate({
+      target: [userAccounts.providerId, userAccounts.accountId],
+      set: { password: passwordHash, updatedAt: sql`now()` },
+    });
+};
+
+/** Ends every session of the customer except the one with this id. Returns how many ended. */
+export const deleteOtherSessions = async (
+  tx: Tx,
+  userId: string,
+  keepSessionId: string,
+): Promise<number> => {
+  const rows = await tx
+    .delete(userSessions)
+    .where(and(eq(userSessions.userId, userId), ne(userSessions.id, keepSessionId)))
+    .returning({ id: userSessions.id });
+  return rows.length;
+};
+
+/** Removes the customer's Google sign-in. Returns how many were removed (0 or 1). */
+export const deleteGoogleIdentity = async (tx: Tx, userId: string): Promise<number> => {
+  const rows = await tx
+    .delete(userAccounts)
+    .where(and(eq(userAccounts.userId, userId), eq(userAccounts.providerId, 'google')))
+    .returning({ id: userAccounts.id });
+  return rows.length;
 };

@@ -20,6 +20,16 @@ export const VerifyEmailBody = z
   .strictObject({ email: emailSchema, code: SixDigitCode })
   .openapi('VerifyEmailRequest');
 
+export const PasswordChangeBody = z
+  .strictObject({
+    // No composition rules: only the length cap that bounds the hashing work, as for login.
+    currentPassword: z.string().min(1).max(128).optional().openapi({
+      description: 'Required when the account has a password; left out to set a first password.',
+    }),
+    newPassword: passwordSchema,
+  })
+  .openapi('PasswordChangeRequest');
+
 export const EmailOnlyBody = z.strictObject({ email: emailSchema }).openapi('EmailOnlyRequest');
 
 export const LoginBody = z
