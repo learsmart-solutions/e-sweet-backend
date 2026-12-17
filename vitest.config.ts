@@ -16,6 +16,8 @@ export default defineConfig({
           fileParallelism: false,
           // Sign-in tests run real Argon2id (about a third of a second per hash), up to 20 times.
           testTimeout: 60_000,
+          // Setup that creates staff (several hashes) outgrew the 10 s default on slower machines.
+          hookTimeout: 60_000,
         },
       },
     ],
