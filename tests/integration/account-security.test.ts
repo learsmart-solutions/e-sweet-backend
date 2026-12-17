@@ -178,6 +178,23 @@ describe('POST /me/password: change', () => {
     expect((await client.login(who.email, NEW_PASSWORD)).status).toBe(200);
   });
 
+  it('a reset token taken out before the change stops working after it', async () => {
+    const who = await verifiedCustomer(client, email);
+    await client.forgotPassword(who.email);
+    const verified = await client.verifyResetCode(
+      who.email,
+      email.lastCode(who.email, 'reset_password'),
+    );
+    expect(verified.status).toBe(200);
+    const { resetToken } = (await verified.json()) as { resetToken: string };
+
+    await changePassword(who.cookie, { currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
+
+    const res = await client.resetPasswordWithToken(who.email, resetToken, 'Another#Pass9');
+    expect(res.status).toBe(400);
+    expect((await client.login(who.email, NEW_PASSWORD)).status).toBe(200);
+  });
+
   it('stores the new password only as a hash', async () => {
     const who = await verifiedCustomer(client, email);
     await changePassword(who.cookie, { currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
