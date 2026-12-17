@@ -74,6 +74,7 @@ Planned from the start, not built:
 - SMS phone verification (Termii) and phone changes; until then phones are collected but not verified (`REQUIRE_PHONE_VERIFIED=false`).
 - Customer account features: saved addresses, food preferences, notification settings, change password, disconnect Google, delete account, referrals, coupons, profile photo, support reports (`accounts`, `promotions`, `support` modules).
 - Customer email when a paid order is rejected or cancelled (wording to agree).
+- Staff password reset and change (today only `admin:create` and invites set a staff password).
 - A contact phone per order (different from the profile phone).
 - Sentry error reporting; a working `preview` environment (its Hyperdrive ID is a placeholder).
 - CI as a required check on `main` (worth turning on in the repository settings).
