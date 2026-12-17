@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MenuRow } from './repo';
+import type { MenuRow, OptionRow } from './repo';
 import { buildMenu } from './service';
 
 const row = (over: Partial<MenuRow>): MenuRow => ({
@@ -60,5 +60,101 @@ describe('buildMenu', () => {
     expect(
       buildMenu([row({ priceKobo: 150000 })], '2026-12-05').categories[0]!.items[0]!.priceKobo,
     ).toBe(150000);
+  });
+});
+
+const option = (over: Partial<OptionRow>): OptionRow => ({
+  menuItemId: 'i1',
+  groupId: 'g-protein',
+  groupSlug: 'protein',
+  groupLabel: 'Protein',
+  minPicks: 1,
+  maxPicks: 1,
+  optionId: 'o-chicken',
+  optionName: 'Chicken',
+  priceKobo: 0,
+  soldOutOn: null,
+  ...over,
+});
+
+describe('buildMenu with plate options', () => {
+  const TODAY = '2026-12-05';
+  const itemsOf = (options: OptionRow[], rows = [row({})]) =>
+    buildMenu(rows, TODAY, options).categories[0]!.items;
+
+  it('an item with no groups has an empty optionGroups', () => {
+    expect(itemsOf([])[0]!.optionGroups).toEqual([]);
+  });
+
+  it('puts options under their groups, in the order given', () => {
+    const groups = itemsOf([
+      option({}),
+      option({ optionId: 'o-turkey', optionName: 'Turkey', priceKobo: 50000 }),
+      option({
+        groupId: 'g-sides',
+        groupSlug: 'sides',
+        groupLabel: 'Sides',
+        minPicks: 0,
+        maxPicks: 3,
+        optionId: 'o-dodo',
+        optionName: 'Dodo',
+        priceKobo: 50000,
+      }),
+    ])[0]!.optionGroups;
+
+    expect(groups).toEqual([
+      {
+        id: 'g-protein',
+        slug: 'protein',
+        label: 'Protein',
+        min: 1,
+        max: 1,
+        options: [
+          { id: 'o-chicken', name: 'Chicken', priceKobo: 0, available: true },
+          { id: 'o-turkey', name: 'Turkey', priceKobo: 50000, available: true },
+        ],
+      },
+      {
+        id: 'g-sides',
+        slug: 'sides',
+        label: 'Sides',
+        min: 0,
+        max: 3,
+        options: [{ id: 'o-dodo', name: 'Dodo', priceKobo: 50000, available: true }],
+      },
+    ]);
+  });
+
+  it('an option is unavailable only when sold out today in Lagos', () => {
+    const options = itemsOf([
+      option({ optionId: 'today', soldOutOn: TODAY }),
+      option({ optionId: 'yesterday', soldOutOn: '2026-12-04' }),
+    ])[0]!.optionGroups[0]!.options;
+
+    expect(options.map((o) => [o.id, o.available])).toEqual([
+      ['today', false],
+      ['yesterday', true],
+    ]);
+  });
+
+  it('keeps a group with no options left, and a max of null (no limit)', () => {
+    const groups = itemsOf([option({ maxPicks: null, optionId: null, optionName: null })])[0]!
+      .optionGroups;
+
+    expect(groups).toEqual([
+      { id: 'g-protein', slug: 'protein', label: 'Protein', min: 1, max: null, options: [] },
+    ]);
+  });
+
+  it('gives each item its own groups, and ignores groups of items not on the menu', () => {
+    const items = itemsOf(
+      [option({ menuItemId: 'i2' }), option({ menuItemId: 'gone' })],
+      [row({ itemId: 'i1', itemSlug: 'a' }), row({ itemId: 'i2', itemSlug: 'b' })],
+    );
+
+    expect(items.map((i) => [i.id, i.optionGroups.length])).toEqual([
+      ['i1', 0],
+      ['i2', 1],
+    ]);
   });
 });

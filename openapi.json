@@ -115,7 +115,24 @@
                   "badge": "Bestseller",
                   "category": "Rice & Pasta",
                   "image": null,
-                  "soldOutToday": false
+                  "soldOutToday": false,
+                  "optionGroups": [
+                    {
+                      "id": "5d0a8f3e-2c61-4b9e-8f27-1a3c5e7d9b02",
+                      "slug": "protein",
+                      "label": "Protein",
+                      "min": 1,
+                      "max": 1,
+                      "options": [
+                        {
+                          "id": "9e4b2d71-6f08-4c3a-a5e9-7b1d3f6c8a24",
+                          "name": "Turkey",
+                          "priceKobo": 50000,
+                          "available": true
+                        }
+                      ]
+                    }
+                  ]
                 }
               ]
             }
@@ -155,6 +172,11 @@
           "soldOutToday": {
             "type": "boolean",
             "description": "Sold out for the current Lagos day. Clears itself at Lagos midnight."
+          },
+          "optionGroups": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OptionGroup" },
+            "description": "Choices for this dish (e.g. Protein, Sides), in display order. Empty: none."
           }
         },
         "required": [
@@ -166,8 +188,46 @@
           "badge",
           "category",
           "image",
-          "soldOutToday"
+          "soldOutToday",
+          "optionGroups"
         ]
+      },
+      "OptionGroup": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string", "example": "protein" },
+          "label": { "type": "string", "example": "Protein" },
+          "min": {
+            "type": "integer",
+            "description": "Picks required: 0 means optional."
+          },
+          "max": {
+            "type": ["integer", "null"],
+            "description": "Most picks allowed; null means no limit."
+          },
+          "options": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/MenuOption" }
+          }
+        },
+        "required": ["id", "slug", "label", "min", "max", "options"]
+      },
+      "MenuOption": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "priceKobo": {
+            "type": "integer",
+            "description": "Integer kobo added to the dish's price; 0 for the default."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "False while sold out for the current Lagos day."
+          }
+        },
+        "required": ["id", "name", "priceKobo", "available"]
       },
       "Store": {
         "type": "object",

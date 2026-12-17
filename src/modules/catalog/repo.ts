@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../shared/tx';
-import { categories, menuItems } from './tables';
+import { categories, menuItemOptionGroups, menuItems, menuOptions, optionGroups } from './tables';
 
 export type MenuRow = {
   categoryId: string;
@@ -47,6 +47,55 @@ export const listActiveMenuRows = (db: Executor): Promise<MenuRow[]> =>
       asc(categories.slug),
       asc(menuItems.sortOrder),
       asc(menuItems.slug),
+    );
+
+/** One option of one group attached to one dish; option fields are null for a group with none. */
+export type OptionRow = {
+  menuItemId: string;
+  groupId: string;
+  groupSlug: string;
+  groupLabel: string;
+  minPicks: number;
+  maxPicks: number | null;
+  optionId: string | null;
+  optionName: string | null;
+  priceKobo: number | null;
+  soldOutOn: string | null;
+};
+
+/**
+ * The groups attached to each dish and their options, skipping archived groups and archived
+ * options, in display order: the dish's own order of groups, then each group's order of options.
+ * A group left with no options still comes back once (option fields null). Sold-out options are
+ * included; the caller decides what sold out means today.
+ */
+export const listActiveOptionRows = (db: Executor): Promise<OptionRow[]> =>
+  db
+    .select({
+      menuItemId: menuItemOptionGroups.menuItemId,
+      groupId: optionGroups.id,
+      groupSlug: optionGroups.slug,
+      groupLabel: optionGroups.label,
+      minPicks: optionGroups.minPicks,
+      maxPicks: optionGroups.maxPicks,
+      optionId: menuOptions.id,
+      optionName: menuOptions.name,
+      priceKobo: menuOptions.priceKobo,
+      soldOutOn: menuOptions.soldOutOn,
+    })
+    .from(menuItemOptionGroups)
+    .innerJoin(optionGroups, eq(optionGroups.id, menuItemOptionGroups.groupId))
+    .leftJoin(
+      menuOptions,
+      and(eq(menuOptions.groupId, optionGroups.id), isNull(menuOptions.archivedAt)),
+    )
+    .where(isNull(optionGroups.archivedAt))
+    .orderBy(
+      asc(menuItemOptionGroups.menuItemId),
+      asc(menuItemOptionGroups.sortOrder),
+      asc(optionGroups.slug),
+      asc(menuOptions.sortOrder),
+      asc(menuOptions.slug),
     );
 
 export type CategorySeed = { slug: string; name: string; sortOrder: number };
