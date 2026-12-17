@@ -1,6 +1,12 @@
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../../shared/tx';
-import { userAccounts, users, userVerifications } from './tables';
+import {
+  phoneCodes,
+  userAccounts,
+  users,
+  userVerifications,
+  type PhoneCodePurpose,
+} from './tables';
 
 // ---- Fixed windows (auth_rate_limits): code waits, hourly caps, code tries ---------------------
 
@@ -103,8 +109,8 @@ export const forgiveLogin = async (
 };
 
 /**
- * Attempts and windows that can never count again (the longest customer window is an hour). Safe
- * to run at any time, or twice.
+ * Attempts and windows that can never count again (the longest customer window is an hour), and
+ * expired SMS codes. Safe to run at any time, or twice.
  */
 export const deleteExpiredCustomerCounters = async (exec: Executor): Promise<number> => {
   const attempts = await exec.execute(
@@ -113,7 +119,8 @@ export const deleteExpiredCustomerCounters = async (exec: Executor): Promise<num
   const windows = await exec.execute(sql`
     delete from auth_rate_limits
      where starts_with(bucket, 'customer_') and window_started_at <= now() - interval '1 hour'`);
-  return (attempts.rowCount ?? 0) + (windows.rowCount ?? 0);
+  const codes = await exec.execute(sql`delete from phone_codes where expires_at <= now()`);
+  return (attempts.rowCount ?? 0) + (windows.rowCount ?? 0) + (codes.rowCount ?? 0);
 };
 
 // ---- Users -------------------------------------------------------------------------------------
@@ -382,5 +389,99 @@ export const phoneVerifiedElsewhere = async (
     .from(users)
     .where(and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt), ne(users.id, userId)))
     .limit(1);
+  return rows.length > 0;
+};
+
+/** Sets the customer's phone as verified now. The phone must already be on the row. */
+export const markPhoneVerified = async (tx: Tx, id: string): Promise<void> => {
+  await tx
+    .update(users)
+    .set({ phoneVerifiedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(eq(users.id, id));
+};
+
+// ---- SMS codes (phone_codes) --------------------------------------------------------------------
+
+/**
+ * Stores a new code for this customer and purpose, replacing any live one: its tries start again
+ * at 0 and it expires `minutes` from now (database clock).
+ */
+export const savePhoneCode = async (
+  exec: Executor,
+  input: {
+    userId: string;
+    purpose: PhoneCodePurpose;
+    phone: string;
+    codeHash: string;
+    minutes: number;
+  },
+): Promise<void> => {
+  const expiresAt = sql`now() + make_interval(mins => ${input.minutes})`;
+  await exec
+    .insert(phoneCodes)
+    .values({
+      userId: input.userId,
+      purpose: input.purpose,
+      phone: input.phone,
+      codeHash: input.codeHash,
+      expiresAt,
+    })
+    .onConflictDoUpdate({
+      target: [phoneCodes.userId, phoneCodes.purpose],
+      set: {
+        phone: input.phone,
+        codeHash: input.codeHash,
+        tries: 0,
+        expiresAt,
+        createdAt: sql`now()`,
+      },
+    });
+};
+
+export type PhoneCodeTry = { phone: string; codeHash: string; tries: number; expired: boolean };
+
+/**
+ * Counts one try against the live code and returns it with the new count, or undefined if there
+ * is none. One atomic update, so tries sent at once each get their own count. Runs on its own
+ * (not in the caller's transaction), so the try stays counted when the check then fails.
+ */
+export const countPhoneCodeTry = async (
+  exec: Executor,
+  userId: string,
+  purpose: PhoneCodePurpose,
+): Promise<PhoneCodeTry | undefined> => {
+  const rows = await exec
+    .update(phoneCodes)
+    .set({ tries: sql`${phoneCodes.tries} + 1` })
+    .where(and(eq(phoneCodes.userId, userId), eq(phoneCodes.purpose, purpose)))
+    .returning({
+      phone: phoneCodes.phone,
+      codeHash: phoneCodes.codeHash,
+      tries: phoneCodes.tries,
+      expired: sql<boolean>`${phoneCodes.expiresAt} <= now()`,
+    });
+  return rows[0];
+};
+
+/**
+ * Deletes the code. With codeHash, only if it is still that code, and says whether it did: the
+ * right code sent twice at once is used once.
+ */
+export const deletePhoneCode = async (
+  exec: Executor,
+  userId: string,
+  purpose: PhoneCodePurpose,
+  codeHash?: string,
+): Promise<boolean> => {
+  const rows = await exec
+    .delete(phoneCodes)
+    .where(
+      and(
+        eq(phoneCodes.userId, userId),
+        eq(phoneCodes.purpose, purpose),
+        codeHash === undefined ? undefined : eq(phoneCodes.codeHash, codeHash),
+      ),
+    )
+    .returning({ userId: phoneCodes.userId });
   return rows.length > 0;
 };

@@ -20,7 +20,9 @@
   // .dev.vars. APP_ENV says which deployment this is: code that must only run in some
   // environments checks it and fails closed. GOOGLE_CLIENT_ID (public) is the audience every
   // Google ID token must name; EMAIL_FROM is on a domain verified in Resend, and replies go to
-  // EMAIL_REPLY_TO; payment alerts go to ALERT_EMAIL; the owner's daily report to OWNER_REPORT_EMAIL (comma-separated). Staging and preview must hold real values (the test refuses <PLACEHOLDERS>);
+  // EMAIL_REPLY_TO; payment alerts go to ALERT_EMAIL; the owner's daily report to OWNER_REPORT_EMAIL (comma-separated).
+  // TERMII_* only on staging and production: local and preview log SMS codes instead of sending
+  // them. Staging and preview must hold real values (the test refuses <PLACEHOLDERS>);
   // production may wait for its domain.
   "vars": { "APP_ENV": "local" },
 
@@ -46,7 +48,14 @@
     },
     "staging": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0ec8d028377749bbbb49ddd184a6ad75" }],
-      "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "PAYSTACK_SECRET_KEY"] },
+      "secrets": {
+        "required": [
+          "BETTER_AUTH_SECRET",
+          "RESEND_API_KEY",
+          "PAYSTACK_SECRET_KEY",
+          "TERMII_API_KEY",
+        ],
+      },
       "vars": {
         "APP_ENV": "staging",
         "REQUIRE_PHONE_VERIFIED": "false",
@@ -55,10 +64,14 @@
         "EMAIL_REPLY_TO": "support@e-sweet.ng",
         "ALERT_EMAIL": "support@e-sweet.ng",
         "OWNER_REPORT_EMAIL": "support@e-sweet.ng",
+        "TERMII_SENDER_ID": "N-Alert",
+        "TERMII_BASE_URL": "https://v4.api.termii.com",
       },
     },
     "production": {
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "82805c37b7c841669ebe102847f41069" }],
+      // TERMII_API_KEY joins this list once it is set on production
+      // (npx wrangler secret put TERMII_API_KEY --env production), so deploys don't fail before.
       "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "PAYSTACK_SECRET_KEY"] },
       "vars": {
         "APP_ENV": "production",
@@ -68,6 +81,8 @@
         "EMAIL_REPLY_TO": "support@e-sweet.ng",
         "ALERT_EMAIL": "support@e-sweet.ng",
         "OWNER_REPORT_EMAIL": "lateefah@e-sweet.ng",
+        "TERMII_SENDER_ID": "N-Alert",
+        "TERMII_BASE_URL": "https://v4.api.termii.com",
       },
     },
   },

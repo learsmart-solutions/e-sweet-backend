@@ -7,6 +7,8 @@ import type {
   EmailSender,
   GoogleClaims,
   GoogleIdTokenVerifier,
+  SmsCodeMessage,
+  SmsSender,
 } from '../../src/modules/identity';
 import type { PaystackGateway } from '../../src/modules/payments';
 import type { Clock } from '../../src/shared/time';
@@ -65,6 +67,31 @@ export class FakeEmail implements EmailSender {
   }
 }
 
+/** Keeps every text the app asked to send. `failNext` makes the next send throw (provider down). */
+export class FakeSms implements SmsSender {
+  sent: SmsCodeMessage[] = [];
+  failNext = false;
+
+  async sendCode(message: SmsCodeMessage): Promise<void> {
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error('SMS provider unavailable (test)');
+    }
+    this.sent.push(message);
+  }
+
+  sentTo(phone: string): SmsCodeMessage[] {
+    return this.sent.filter((m) => m.to === phone);
+  }
+
+  /** The last code texted to this number; fails the test if there is none. */
+  lastCode(phone: string): string {
+    const found = this.sentTo(phone);
+    expect(found.length, `a code texted to ${phone}`).toBeGreaterThan(0);
+    return found[found.length - 1]!.code;
+  }
+}
+
 /** Answers only for tokens the test registered; anything else is an invalid token. */
 export class FakeGoogle {
   private tokens = new Map<string, GoogleClaims>();
@@ -102,12 +129,19 @@ type CallOptions = {
 };
 
 export const customerClient = (
-  deps: { email: FakeEmail; google: FakeGoogle; clock?: Clock; paystack?: PaystackGateway },
+  deps: {
+    email: FakeEmail;
+    google: FakeGoogle;
+    sms?: FakeSms;
+    clock?: Clock;
+    paystack?: PaystackGateway;
+  },
   envOverrides: Record<string, string> = {},
 ) => {
   const app = buildApp({
     email: deps.email,
     google: deps.google.verify,
+    sms: deps.sms ?? new FakeSms(),
     clock: deps.clock,
     paystack: deps.paystack,
   });
@@ -189,6 +223,10 @@ export const customerClient = (
       call('POST', '/auth/logout', { ...options, cookie }),
     me: (cookie: string) => call('GET', '/me', { cookie }),
     updateMe: (cookie: string, body: unknown) => call('PATCH', '/me', { cookie, body }),
+    sendPhoneCode: (cookie: string, options: CallOptions = {}) =>
+      call('POST', '/me/phone/send-code', { ...options, cookie }),
+    verifyPhone: (cookie: string, code: string, options: CallOptions = {}) =>
+      call('POST', '/me/phone/verify', { ...options, cookie, body: { code } }),
   };
 };
 

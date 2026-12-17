@@ -40,3 +40,12 @@ OWNER_REPORT_EMAIL=
 # (sk_test_...) everywhere but production; the Worker refuses a live key outside production and a
 # test key in production. npx wrangler secret put PAYSTACK_SECRET_KEY --env <env>
 PAYSTACK_SECRET_KEY=
+
+# Termii, for SMS codes. Only staging and production send texts: locally (APP_ENV=local) the code
+# is written to the log instead, so these can stay empty here.
+# TERMII_API_KEY is a secret: npx wrangler secret put TERMII_API_KEY --env <env>
+TERMII_API_KEY=
+# The approved sender ID (3 to 11 letters or digits). Not a secret.
+TERMII_SENDER_ID=
+# The API base URL shown on the Termii dashboard, https://host with no path. Not a secret.
+TERMII_BASE_URL=

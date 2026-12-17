@@ -6,6 +6,8 @@ import {
   appEnvOf,
   googleClientIdOf,
   requirePhoneVerifiedOf,
+  sendsRealSmsOf,
+  termiiConfigOf,
   type ConfigKey,
 } from './config';
 
@@ -26,10 +28,31 @@ const SOURCES = {
   ALERT_EMAIL: 'var',
   OWNER_REPORT_EMAIL: 'var',
   PAYSTACK_SECRET_KEY: 'secret',
+  TERMII_API_KEY: 'secret',
+  TERMII_SENDER_ID: 'var',
+  TERMII_BASE_URL: 'var',
 } as const satisfies Record<ConfigKey, 'var' | 'secret' | 'binding'>;
 
-const keysFrom = (source: 'var' | 'secret' | 'binding') =>
-  (Object.keys(SOURCES) as ConfigKey[]).filter((key) => SOURCES[key] === source);
+/** Read only where texts really go out (sendsRealSmsOf): preview only logs the code. */
+const SMS_KEYS: ReadonlySet<ConfigKey> = new Set([
+  'TERMII_API_KEY',
+  'TERMII_SENDER_ID',
+  'TERMII_BASE_URL',
+]);
+
+/**
+ * Secrets the Worker reads there but that are not set yet. Listing one in secrets.required makes
+ * every deploy to that environment fail until it is set, so it joins the list after it is set.
+ */
+const SECRET_NOT_YET_SET: Partial<Record<string, ReadonlySet<ConfigKey>>> = {
+  production: new Set(['TERMII_API_KEY']),
+};
+
+const keysFrom = (source: 'var' | 'secret' | 'binding', envName: string) =>
+  (Object.keys(SOURCES) as ConfigKey[]).filter(
+    (key) =>
+      SOURCES[key] === source && (sendsRealSmsOf({ APP_ENV: envName }) || !SMS_KEYS.has(key)),
+  );
 
 type Environment = {
   vars?: Record<string, unknown>;
@@ -58,7 +81,7 @@ describe('wrangler.jsonc gives every deployed environment what the Worker reads'
     const env = config.env[name]!;
     const vars = env.vars ?? {};
 
-    it.each(keysFrom('var'))('sets the var %s', (key) => {
+    it.each(keysFrom('var', name))('sets the var %s', (key) => {
       const value = vars[key];
       expect(typeof value, `${key} in env.${name}.vars`).toBe('string');
       expect(value, `${key} in env.${name}.vars`).not.toBe('');
@@ -79,11 +102,15 @@ describe('wrangler.jsonc gives every deployed environment what the Worker reads'
       const replyTo = vars.EMAIL_REPLY_TO as string;
       if (!isPlaceholder(replyTo)) expect(replyTo).toContain('@');
       expect(alertConfigOf(vars).alertEmail).toContain('@');
+      if (sendsRealSmsOf(vars)) termiiConfigOf({ ...vars, TERMII_API_KEY: 'checked-elsewhere' });
     });
 
-    it.each(keysFrom('secret'))('requires the secret %s', (key) => {
-      expect(env.secrets?.required ?? []).toContain(key);
-    });
+    it.each(keysFrom('secret', name).filter((key) => !SECRET_NOT_YET_SET[name]?.has(key)))(
+      'requires the secret %s',
+      (key) => {
+        expect(env.secrets?.required ?? []).toContain(key);
+      },
+    );
 
     it('binds HYPERDRIVE', () => {
       expect(env.hyperdrive?.map((h) => h.binding)).toEqual(['HYPERDRIVE']);

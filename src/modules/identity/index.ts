@@ -28,6 +28,7 @@ export {
 } from './customer/service';
 export { normaliseNigerianPhone } from './customer/phone';
 export type { EmailCodeMessage, EmailCodePurpose, EmailSender } from './customer/email';
+export type { SmsCodeMessage, SmsSender } from './customer/sms';
 export {
   googleIdTokenVerifier,
   type GoogleClaims,
