@@ -3,7 +3,9 @@ import { logger } from '../../shared/logger';
 import { formatNaira, kobo } from '../../shared/money';
 import type { Executor } from '../../shared/tx';
 import {
+  BUSINESS_KINDS,
   claimDueMessages,
+  messageQueued,
   failStaleAtLimit,
   finishMessage,
   insertMessage,
@@ -18,8 +20,9 @@ import type { NotificationKind } from './tables';
 /** Tries per customer email before it is given up (status failed). */
 export const MAX_SEND_ATTEMPTS = 5;
 /**
- * Tries per payment alert: with the wait capped at an hour, about 22 hours of retries, inside the
- * 24 hours Resend honours an idempotency key, so a short outage never loses one.
+ * Tries per message to the business (payment alerts, the owner's daily report): with the wait
+ * capped at an hour, about 22 hours of retries, inside the 24 hours Resend honours an idempotency
+ * key, so a Resend outage never loses one quietly.
  */
 export const MAX_ALERT_ATTEMPTS = 28;
 const LIMITS = { customer: MAX_SEND_ATTEMPTS, alert: MAX_ALERT_ATTEMPTS };
@@ -108,13 +111,15 @@ export const countUnsentAlerts = (exec: Executor): Promise<number> =>
  * Queues the owner's report for one Lagos day, written by the reporting module (totals only, no
  * personal data). Keyed by the day, so a job that runs twice queues it once. True when queued.
  */
+const ownerReportKey = (date: string) => `daily_report:${date}`;
+
 export const queueOwnerReport = (
   exec: Executor,
   report: { date: string; subject: string; text: string },
 ): Promise<boolean> =>
   insertMessage(exec, {
     kind: 'owner_daily_report',
-    dedupeKey: `daily_report:${report.date}`,
+    dedupeKey: ownerReportKey(report.date),
     userId: null,
     payload: { date: report.date, subject: report.subject, text: report.text },
   });
@@ -225,9 +230,16 @@ export type Recipients = {
   subjectTag: string;
 };
 
+/** Whether the owner's report for that Lagos day was ever queued, sent or not. */
+export const ownerReportQueued = (exec: Executor, date: string): Promise<boolean> =>
+  messageQueued(exec, ownerReportKey(date));
+
 const isAlert = (message: OutboxRow) => message.kind === 'payment_needs_attention';
+/** For the business, not a customer: more tries, and an error (not a warning) when one is lost. */
+const forBusiness = (kind: NotificationKind) =>
+  (BUSINESS_KINDS as readonly NotificationKind[]).includes(kind);
 const maxAttempts = (message: OutboxRow) =>
-  isAlert(message) ? MAX_ALERT_ATTEMPTS : MAX_SEND_ATTEMPTS;
+  forBusiness(message.kind) ? MAX_ALERT_ATTEMPTS : MAX_SEND_ATTEMPTS;
 
 /** Seconds before the next try: 1, 2, 4, 8 … minutes, never more than an hour. */
 const backoffSeconds = (attempts: number) =>
@@ -245,7 +257,7 @@ export const sendDueNotifications = async (
   recipients: Recipients,
 ): Promise<number> => {
   for (const stale of await failStaleAtLimit(db, LIMITS)) {
-    logger[stale.kind === 'payment_needs_attention' ? 'error' : 'warn']({
+    logger[forBusiness(stale.kind) ? 'error' : 'warn']({
       event: 'notification_failed',
       entityType: 'notification',
       entityId: stale.id,
@@ -300,8 +312,9 @@ const sendOne = async (
     await sender.sendEmail(email);
   } catch (error) {
     const giveUp = message.attempts >= maxAttempts(message);
-    // A lost payment alert means a refund nobody hears about: that is an error, not a warning.
-    logger[giveUp && isAlert(message) ? 'error' : 'warn']({
+    // A lost payment alert means a refund nobody hears about, a lost report a day the owner never
+    // sees: errors, not warnings.
+    logger[giveUp && forBusiness(message.kind) ? 'error' : 'warn']({
       event: giveUp ? 'notification_failed' : 'notification_retry',
       entityType: 'notification',
       entityId: message.id,
