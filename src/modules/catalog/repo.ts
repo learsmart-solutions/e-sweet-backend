@@ -266,3 +266,120 @@ export const updateMenuItemRow = async (
       .where(eq(menuItems.id, id))
       .returning()
   )[0]!;
+
+// Admin: plate options.
+
+export type OptionGroupRow = typeof optionGroups.$inferSelect;
+export type MenuOptionRow = typeof menuOptions.$inferSelect;
+export type OptionGroupLinkRow = typeof menuItemOptionGroups.$inferSelect;
+export type NewOptionGroupRow = Pick<
+  typeof optionGroups.$inferInsert,
+  'slug' | 'label' | 'minPicks' | 'maxPicks'
+>;
+export type OptionGroupChanges = Partial<
+  Pick<OptionGroupRow, 'label' | 'minPicks' | 'maxPicks' | 'archivedAt'>
+>;
+export type NewMenuOptionRow = Pick<
+  typeof menuOptions.$inferInsert,
+  'groupId' | 'slug' | 'name' | 'priceKobo' | 'sortOrder'
+>;
+export type MenuOptionChanges = Partial<
+  Pick<MenuOptionRow, 'name' | 'priceKobo' | 'sortOrder' | 'soldOutOn' | 'archivedAt'>
+>;
+
+/** Groups (all, or the given ones) with every option and dish link, archived ones included. */
+export const listOptionGroupsForAdmin = async (db: Executor, groupIds?: readonly string[]) => {
+  if (groupIds?.length === 0) return { groups: [], options: [], links: [] };
+  const only = <T extends typeof optionGroups.id | typeof menuOptions.groupId>(column: T) =>
+    groupIds ? inArray(column, [...groupIds]) : undefined;
+  return {
+    groups: await db
+      .select()
+      .from(optionGroups)
+      .where(only(optionGroups.id))
+      .orderBy(asc(optionGroups.slug)),
+    options: await db
+      .select()
+      .from(menuOptions)
+      .where(only(menuOptions.groupId))
+      .orderBy(asc(menuOptions.groupId), asc(menuOptions.sortOrder), asc(menuOptions.slug)),
+    links: await db
+      .select()
+      .from(menuItemOptionGroups)
+      .where(groupIds ? inArray(menuItemOptionGroups.groupId, [...groupIds]) : undefined)
+      .orderBy(asc(menuItemOptionGroups.groupId), asc(menuItemOptionGroups.menuItemId)),
+  };
+};
+
+/** The group, locked until the transaction ends, or undefined. */
+export const lockOptionGroup = async (tx: Tx, id: string): Promise<OptionGroupRow | undefined> =>
+  (await tx.select().from(optionGroups).where(eq(optionGroups.id, id)).for('update'))[0];
+
+/** These groups, share-locked so none is archived until the transaction ends. */
+export const shareLockOptionGroups = (tx: Tx, ids: readonly string[]): Promise<OptionGroupRow[]> =>
+  ids.length === 0
+    ? Promise.resolve([])
+    : tx
+        .select()
+        .from(optionGroups)
+        .where(inArray(optionGroups.id, [...ids]))
+        .for('share');
+
+export const insertOptionGroup = async (tx: Tx, row: NewOptionGroupRow): Promise<OptionGroupRow> =>
+  (await tx.insert(optionGroups).values(row).returning())[0]!;
+
+export const updateOptionGroupRow = async (
+  tx: Tx,
+  id: string,
+  changes: OptionGroupChanges,
+): Promise<OptionGroupRow> =>
+  (
+    await tx
+      .update(optionGroups)
+      .set({ ...changes, updatedAt: sql`now()` })
+      .where(eq(optionGroups.id, id))
+      .returning()
+  )[0]!;
+
+/** The option, locked until the transaction ends, or undefined. */
+export const lockMenuOption = async (tx: Tx, id: string): Promise<MenuOptionRow | undefined> =>
+  (await tx.select().from(menuOptions).where(eq(menuOptions.id, id)).for('update'))[0];
+
+export const insertMenuOption = async (tx: Tx, row: NewMenuOptionRow): Promise<MenuOptionRow> =>
+  (await tx.insert(menuOptions).values(row).returning())[0]!;
+
+export const updateMenuOptionRow = async (
+  tx: Tx,
+  id: string,
+  changes: MenuOptionChanges,
+): Promise<MenuOptionRow> =>
+  (
+    await tx
+      .update(menuOptions)
+      .set({ ...changes, updatedAt: sql`now()` })
+      .where(eq(menuOptions.id, id))
+      .returning()
+  )[0]!;
+
+/** The groups a dish offers, in its order. */
+export const listItemGroupIds = async (db: Executor, menuItemId: string): Promise<string[]> =>
+  (
+    await db
+      .select({ groupId: menuItemOptionGroups.groupId })
+      .from(menuItemOptionGroups)
+      .where(eq(menuItemOptionGroups.menuItemId, menuItemId))
+      .orderBy(asc(menuItemOptionGroups.sortOrder), asc(menuItemOptionGroups.groupId))
+  ).map((row) => row.groupId);
+
+/** Replaces the dish's groups with these, in this order. */
+export const replaceItemGroups = async (
+  tx: Tx,
+  menuItemId: string,
+  groupIds: readonly string[],
+): Promise<void> => {
+  await tx.delete(menuItemOptionGroups).where(eq(menuItemOptionGroups.menuItemId, menuItemId));
+  if (groupIds.length === 0) return;
+  await tx
+    .insert(menuItemOptionGroups)
+    .values(groupIds.map((groupId, sortOrder) => ({ menuItemId, groupId, sortOrder })));
+};

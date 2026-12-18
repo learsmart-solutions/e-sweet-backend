@@ -238,3 +238,120 @@ export const AdminMenuSchema = z
   .object({ categories: z.array(AdminCategorySchema), items: z.array(AdminMenuItemSchema) })
   .openapi('AdminMenu');
 export type AdminMenu = z.infer<typeof AdminMenuSchema>;
+
+// ---- Admin: plate options ----
+
+const MinPicks = z
+  .number()
+  .int()
+  .min(0)
+  .max(20)
+  .openapi({ description: 'Picks required: 0 means optional. Protein is 1.' });
+const MaxPicks = z
+  .number()
+  .int()
+  .min(1)
+  .max(20)
+  .nullable()
+  .openapi({ description: 'Most picks allowed; null means no limit. Protein is 1.' });
+const maxNotBelowMin = {
+  check: (body: { min?: number; max?: number | null }) =>
+    body.max === undefined || body.max === null || body.max >= (body.min ?? 0),
+  error: { message: 'The most picks cannot be fewer than the picks required.', path: ['max'] },
+};
+
+export const NewOptionGroupBody = z
+  .strictObject({
+    label: Name(40),
+    slug: Slug.optional(),
+    min: MinPicks.default(0),
+    max: MaxPicks.default(null),
+  })
+  .refine(maxNotBelowMin.check, maxNotBelowMin.error)
+  .refine((body) => body.slug !== undefined || slugify(body.label) !== '', {
+    message: 'Give a label with letters or digits, or a slug.',
+    path: ['label'],
+  })
+  .openapi('NewOptionGroup');
+export type NewOptionGroup = z.input<typeof NewOptionGroupBody>;
+
+export const OptionGroupPatchBody = z
+  .strictObject({ label: Name(40).optional(), min: MinPicks.optional(), max: MaxPicks.optional() })
+  .refine(atLeastOneField, ONE_FIELD)
+  .refine(maxNotBelowMin.check, maxNotBelowMin.error)
+  .openapi('OptionGroupPatch');
+export type OptionGroupPatch = z.infer<typeof OptionGroupPatchBody>;
+
+export const NewMenuOptionBody = z
+  .strictObject({
+    name: Name(60),
+    slug: Slug.optional(),
+    priceKobo: PriceKobo.openapi({ description: "Integer kobo added to the dish's price." }),
+    sortOrder: SortOrder.default(0),
+  })
+  .refine(slugOrSluggableName.check, slugOrSluggableName.error)
+  .openapi('NewMenuOption');
+export type NewMenuOption = z.input<typeof NewMenuOptionBody>;
+
+export const MenuOptionPatchBody = z
+  .strictObject({
+    name: Name(60).optional(),
+    priceKobo: PriceKobo.optional(),
+    sortOrder: SortOrder.optional(),
+  })
+  .refine(atLeastOneField, ONE_FIELD)
+  .openapi('MenuOptionPatch');
+export type MenuOptionPatch = z.infer<typeof MenuOptionPatchBody>;
+
+export const MenuItemOptionGroupsBody = z
+  .strictObject({
+    groupIds: z
+      .array(z.uuid())
+      .max(10)
+      .refine((ids) => new Set(ids).size === ids.length, 'List each group once.')
+      .openapi({
+        description:
+          'Every group the dish offers, in the order the customer sees them. Replaces the list; [] takes them all off.',
+      }),
+  })
+  .openapi('MenuItemOptionGroups');
+export type MenuItemOptionGroups = z.infer<typeof MenuItemOptionGroupsBody>;
+
+export const AdminMenuOptionSchema = z
+  .object({
+    id: z.uuid(),
+    slug: z.string(),
+    name: z.string(),
+    priceKobo: z.number().int(),
+    sortOrder: z.number().int(),
+    soldOutToday: z.boolean().openapi({ description: 'Clears itself at Lagos midnight.' }),
+    archived: z.boolean(),
+  })
+  .openapi('AdminMenuOption');
+export type AdminMenuOption = z.infer<typeof AdminMenuOptionSchema>;
+
+export const AdminOptionGroupSchema = z
+  .object({
+    id: z.uuid(),
+    slug: z.string(),
+    label: z.string(),
+    min: z.number().int(),
+    max: z.number().int().nullable(),
+    archived: z
+      .boolean()
+      .openapi({ description: 'Archived groups are off every dish and not required.' }),
+    options: z.array(AdminMenuOptionSchema).openapi({ description: 'Archived ones included.' }),
+    menuItemIds: z.array(z.uuid()).openapi({ description: 'The dishes that offer this group.' }),
+  })
+  .openapi('AdminOptionGroup');
+export type AdminOptionGroup = z.infer<typeof AdminOptionGroupSchema>;
+
+export const AdminOptionGroupsSchema = z
+  .object({ groups: z.array(AdminOptionGroupSchema) })
+  .openapi('AdminOptionGroups');
+export type AdminOptionGroups = z.infer<typeof AdminOptionGroupsSchema>;
+
+export const MenuItemOptionGroupsSchema = z
+  .object({ menuItemId: z.uuid(), groupIds: z.array(z.uuid()) })
+  .openapi('MenuItemOptionGroupsResult');
+export type MenuItemOptionGroupsResult = z.infer<typeof MenuItemOptionGroupsSchema>;

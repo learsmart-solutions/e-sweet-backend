@@ -7,13 +7,27 @@ import { lagosDate, systemClock, type Clock } from '../../shared/time';
 import { withTx, type ConstraintErrors, type Executor, type Tx } from '../../shared/tx';
 import {
   CategoryPatchBody,
+  MenuItemOptionGroupsBody,
   MenuItemPatchBody,
+  MenuOptionPatchBody,
   NewCategoryBody,
   NewMenuItemBody,
+  NewMenuOptionBody,
+  NewOptionGroupBody,
+  OptionGroupPatchBody,
   slugify,
   type AdminCategory,
   type AdminMenu,
   type AdminMenuItem,
+  type AdminMenuOption,
+  type AdminOptionGroup,
+  type AdminOptionGroups,
+  type MenuItemOptionGroups,
+  type MenuItemOptionGroupsResult,
+  type MenuOptionPatch,
+  type NewMenuOption,
+  type NewOptionGroup,
+  type OptionGroupPatch,
   type CategoryPatch,
   type Menu,
   type MenuItemPatch,
@@ -22,6 +36,20 @@ import {
 import {
   insertCategory,
   insertMenuItem,
+  insertMenuOption,
+  insertOptionGroup,
+  listItemGroupIds,
+  listOptionGroupsForAdmin,
+  lockMenuOption,
+  lockOptionGroup,
+  replaceItemGroups,
+  shareLockOptionGroups,
+  updateMenuOptionRow,
+  updateOptionGroupRow,
+  type MenuOptionChanges,
+  type MenuOptionRow,
+  type OptionGroupChanges,
+  type OptionGroupRow,
   listActiveMenuRows,
   listActiveOptionRows,
   listAllForAdmin,
@@ -488,3 +516,333 @@ export const clearSoldOut = (
   changeItemState(db, actor, id, options, 'menu_item.sold_out_cleared', (row) =>
     row.soldOutOn === null ? null : { soldOutOn: null },
   );
+
+// ---- Admin: plate options ----
+// Same shape as the menu edits above: lock, change, audit, in one transaction.
+
+const optionSlugTaken = (slugGiven: boolean, nameField: 'label' | 'name'): ConstraintErrors => {
+  const error = slugGiven
+    ? { code: 'CONFLICT' as const, field: 'slug', message: 'That slug is already used.' }
+    : {
+        code: 'CONFLICT' as const,
+        field: nameField,
+        message: 'Something with a similar name exists here. Use a different name, or set a slug.',
+      };
+  return { option_groups_slug_key: error, menu_options_group_slug_key: error };
+};
+
+const toAdminOption = (row: MenuOptionRow, today: string): AdminMenuOption => ({
+  id: row.id,
+  slug: row.slug,
+  name: row.name,
+  priceKobo: row.priceKobo,
+  sortOrder: row.sortOrder,
+  soldOutToday: row.soldOutOn === today,
+  archived: row.archivedAt !== null,
+});
+
+const groupAudit = (row: OptionGroupRow) => ({
+  slug: row.slug,
+  label: row.label,
+  min: row.minPicks,
+  max: row.maxPicks,
+  archived: row.archivedAt !== null,
+});
+const optionAudit = (row: MenuOptionRow) => ({
+  groupId: row.groupId,
+  slug: row.slug,
+  name: row.name,
+  priceKobo: row.priceKobo,
+  sortOrder: row.sortOrder,
+  soldOutOn: row.soldOutOn,
+  archived: row.archivedAt !== null,
+});
+
+/** Groups (all, or these) as the admin sees them: options and dishes included. */
+const adminGroups = async (
+  db: Executor,
+  today: string,
+  groupIds?: readonly string[],
+): Promise<AdminOptionGroup[]> => {
+  const { groups, options, links } = await listOptionGroupsForAdmin(db, groupIds);
+  return groups.map((group) => ({
+    id: group.id,
+    slug: group.slug,
+    label: group.label,
+    min: group.minPicks,
+    max: group.maxPicks,
+    archived: group.archivedAt !== null,
+    options: options
+      .filter((option) => option.groupId === group.id)
+      .map((option) => toAdminOption(option, today)),
+    menuItemIds: links.filter((link) => link.groupId === group.id).map((link) => link.menuItemId),
+  }));
+};
+const adminGroup = async (db: Executor, today: string, id: string) =>
+  (await adminGroups(db, today, [id]))[0]!;
+
+const lockGroupOr404 = async (tx: Tx, id: string): Promise<OptionGroupRow> => {
+  const row = await lockOptionGroup(tx, id);
+  if (!row) throw new AppError('NOT_FOUND');
+  return row;
+};
+const lockOptionOr404 = async (tx: Tx, id: string): Promise<MenuOptionRow> => {
+  const row = await lockMenuOption(tx, id);
+  if (!row) throw new AppError('NOT_FOUND');
+  return row;
+};
+
+export const listOptionGroupsAdmin = async (
+  db: Executor,
+  options: AdminOptions = {},
+): Promise<AdminOptionGroups> => ({ groups: await adminGroups(db, todayIn(options)) });
+
+export const createOptionGroup = (
+  db: Executor,
+  actor: AuditActor,
+  input: NewOptionGroup,
+  options: AdminOptions = {},
+): Promise<AdminOptionGroup> => {
+  const body = NewOptionGroupBody.parse(input);
+  return withTx(
+    db,
+    async (tx) => {
+      const row = await insertOptionGroup(tx, {
+        slug: body.slug ?? slugify(body.label),
+        label: body.label,
+        minPicks: body.min,
+        maxPicks: body.max,
+      });
+      await recordMenuChange(tx, {
+        actor,
+        action: 'option_group.created',
+        entity: { type: 'option_group', id: row.id },
+        after: groupAudit(row),
+        requestId: options.requestId,
+      });
+      return adminGroup(tx, todayIn(options), row.id);
+    },
+    { constraints: optionSlugTaken(body.slug !== undefined, 'label') },
+  );
+};
+
+/** Changes the label or the rule. The rule is checked against what is stored for the other bound. */
+export const updateOptionGroup = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  input: OptionGroupPatch,
+  options: AdminOptions = {},
+): Promise<AdminOptionGroup> => {
+  const body = OptionGroupPatchBody.parse(input);
+  return withTx(db, async (tx) => {
+    const before = await lockGroupOr404(tx, id);
+    const changes: OptionGroupChanges = {
+      ...(body.label === undefined ? {} : { label: body.label }),
+      ...(body.min === undefined ? {} : { minPicks: body.min }),
+      ...(body.max === undefined ? {} : { maxPicks: body.max }),
+    };
+    const min = changes.minPicks ?? before.minPicks;
+    const max = changes.maxPicks === undefined ? before.maxPicks : changes.maxPicks;
+    if (max !== null && max < min) {
+      throw new AppError('VALIDATION_ERROR', {
+        field: 'max',
+        message: 'The most picks cannot be fewer than the picks required.',
+      });
+    }
+    const row = await updateOptionGroupRow(tx, id, changes);
+    await recordMenuChange(tx, {
+      actor,
+      action: 'option_group.updated',
+      entity: { type: 'option_group', id },
+      before: groupAudit(before),
+      after: groupAudit(row),
+      requestId: options.requestId,
+    });
+    return adminGroup(tx, todayIn(options), id);
+  });
+};
+
+/** An archived group leaves every dish it is on (and stops being required); restoring brings it back. */
+export const setOptionGroupArchived = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  archived: boolean,
+  options: AdminOptions = {},
+): Promise<AdminOptionGroup> =>
+  withTx(db, async (tx) => {
+    const before = await lockGroupOr404(tx, id);
+    if ((before.archivedAt !== null) !== archived) {
+      const row = await updateOptionGroupRow(tx, id, {
+        archivedAt: archived ? (options.clock ?? systemClock).now() : null,
+      });
+      await recordMenuChange(tx, {
+        actor,
+        action: archived ? 'option_group.archived' : 'option_group.restored',
+        entity: { type: 'option_group', id },
+        before: groupAudit(before),
+        after: groupAudit(row),
+        requestId: options.requestId,
+      });
+    }
+    return adminGroup(tx, todayIn(options), id);
+  });
+
+export const createMenuOption = (
+  db: Executor,
+  actor: AuditActor,
+  groupId: string,
+  input: NewMenuOption,
+  options: AdminOptions = {},
+): Promise<AdminMenuOption> => {
+  const body = NewMenuOptionBody.parse(input);
+  return withTx(
+    db,
+    async (tx) => {
+      const group = await lockGroupOr404(tx, groupId);
+      if (group.archivedAt !== null) {
+        throw new AppError('CONFLICT', { message: 'That group is archived. Restore it first.' });
+      }
+      const row = await insertMenuOption(tx, {
+        groupId,
+        slug: body.slug ?? slugify(body.name),
+        name: body.name,
+        priceKobo: kobo(body.priceKobo),
+        sortOrder: body.sortOrder,
+      });
+      await recordMenuChange(tx, {
+        actor,
+        action: 'menu_option.created',
+        entity: { type: 'menu_option', id: row.id },
+        after: optionAudit(row),
+        requestId: options.requestId,
+      });
+      return toAdminOption(row, todayIn(options));
+    },
+    { constraints: optionSlugTaken(body.slug !== undefined, 'name') },
+  );
+};
+
+const changeOption = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  options: AdminOptions,
+  action: string,
+  decide: (row: MenuOptionRow, today: string) => MenuOptionChanges | null,
+): Promise<AdminMenuOption> =>
+  withTx(db, async (tx) => {
+    const today = todayIn(options);
+    const before = await lockOptionOr404(tx, id);
+    const changes = decide(before, today);
+    if (changes === null) return toAdminOption(before, today);
+    const row = await updateMenuOptionRow(tx, id, changes);
+    await recordMenuChange(tx, {
+      actor,
+      action,
+      entity: { type: 'menu_option', id },
+      before: optionAudit(before),
+      after: optionAudit(row),
+      requestId: options.requestId,
+    });
+    return toAdminOption(row, today);
+  });
+
+/** Name, price or order. A new price applies to the next quote; placed orders keep theirs. */
+export const updateMenuOption = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  input: MenuOptionPatch,
+  options: AdminOptions = {},
+): Promise<AdminMenuOption> => {
+  const { priceKobo, ...rest } = MenuOptionPatchBody.parse(input);
+  return changeOption(db, actor, id, options, 'menu_option.updated', () => ({
+    ...rest,
+    ...(priceKobo === undefined ? {} : { priceKobo: kobo(priceKobo) }),
+  }));
+};
+
+export const setMenuOptionArchived = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  archived: boolean,
+  options: AdminOptions = {},
+): Promise<AdminMenuOption> =>
+  changeOption(
+    db,
+    actor,
+    id,
+    options,
+    archived ? 'menu_option.archived' : 'menu_option.restored',
+    (row) =>
+      (row.archivedAt !== null) === archived
+        ? null
+        : { archivedAt: archived ? (options.clock ?? systemClock).now() : null },
+  );
+
+/** Sold out for the rest of today (Lagos), like a dish. */
+export const markOptionSoldOut = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  options: AdminOptions = {},
+): Promise<AdminMenuOption> =>
+  changeOption(db, actor, id, options, 'menu_option.sold_out', (row, today) =>
+    row.soldOutOn === today ? null : { soldOutOn: today },
+  );
+
+export const clearOptionSoldOut = (
+  db: Executor,
+  actor: AuditActor,
+  id: string,
+  options: AdminOptions = {},
+): Promise<AdminMenuOption> =>
+  changeOption(db, actor, id, options, 'menu_option.sold_out_cleared', (row) =>
+    row.soldOutOn === null ? null : { soldOutOn: null },
+  );
+
+/**
+ * Sets every group a dish offers, in order. A group must exist; an archived one may stay on a dish
+ * that already has it but is not added anew. The groups are share-locked, so one being archived
+ * meanwhile waits for this to commit.
+ */
+export const setMenuItemOptionGroups = (
+  db: Executor,
+  actor: AuditActor,
+  menuItemId: string,
+  input: MenuItemOptionGroups,
+  options: AdminOptions = {},
+): Promise<MenuItemOptionGroupsResult> => {
+  const { groupIds } = MenuItemOptionGroupsBody.parse(input);
+  return withTx(db, async (tx) => {
+    await lockItemOr404(tx, menuItemId);
+    const before = await listItemGroupIds(tx, menuItemId);
+    const found = await shareLockOptionGroups(tx, groupIds);
+    if (found.length !== groupIds.length) {
+      throw new AppError('NOT_FOUND', { field: 'groupIds', message: 'No such option group.' });
+    }
+    if (found.some((group) => group.archivedAt !== null && !before.includes(group.id))) {
+      throw new AppError('CONFLICT', {
+        field: 'groupIds',
+        message: 'That group is archived. Restore it first.',
+      });
+    }
+    const unchanged =
+      before.length === groupIds.length && before.every((id, i) => id === groupIds[i]);
+    if (!unchanged) {
+      await replaceItemGroups(tx, menuItemId, groupIds);
+      await recordMenuChange(tx, {
+        actor,
+        action: 'menu_item.option_groups_set',
+        entity: { type: 'menu_item', id: menuItemId },
+        before: { groupIds: before },
+        after: { groupIds },
+        requestId: options.requestId,
+      });
+    }
+    return { menuItemId, groupIds };
+  });
+};

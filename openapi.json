@@ -523,6 +523,172 @@
         },
         "additionalProperties": false
       },
+      "AdminOptionGroups": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AdminOptionGroup" }
+          }
+        },
+        "required": ["groups"]
+      },
+      "AdminOptionGroup": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" },
+          "label": { "type": "string" },
+          "min": { "type": "integer" },
+          "max": { "type": ["integer", "null"] },
+          "archived": {
+            "type": "boolean",
+            "description": "Archived groups are off every dish and not required."
+          },
+          "options": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AdminMenuOption" },
+            "description": "Archived ones included."
+          },
+          "menuItemIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "description": "The dishes that offer this group."
+          }
+        },
+        "required": ["id", "slug", "label", "min", "max", "archived", "options", "menuItemIds"]
+      },
+      "AdminMenuOption": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "priceKobo": { "type": "integer" },
+          "sortOrder": { "type": "integer" },
+          "soldOutToday": {
+            "type": "boolean",
+            "description": "Clears itself at Lagos midnight."
+          },
+          "archived": { "type": "boolean" }
+        },
+        "required": ["id", "slug", "name", "priceKobo", "sortOrder", "soldOutToday", "archived"]
+      },
+      "NewOptionGroup": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "slug": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Set once, never changed. Made from the name when left out.",
+            "example": "party-jollof-rice"
+          },
+          "min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20,
+            "default": 0,
+            "description": "Picks required: 0 means optional. Protein is 1."
+          },
+          "max": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 20,
+            "default": null,
+            "description": "Most picks allowed; null means no limit. Protein is 1."
+          }
+        },
+        "required": ["label"],
+        "additionalProperties": false
+      },
+      "OptionGroupPatch": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20,
+            "description": "Picks required: 0 means optional. Protein is 1."
+          },
+          "max": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Most picks allowed; null means no limit. Protein is 1."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewMenuOption": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "slug": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Set once, never changed. Made from the name when left out.",
+            "example": "party-jollof-rice"
+          },
+          "priceKobo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "Integer kobo added to the dish's price.",
+            "example": 250000
+          },
+          "sortOrder": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 0
+          }
+        },
+        "required": ["name", "priceKobo"],
+        "additionalProperties": false
+      },
+      "MenuOptionPatch": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "priceKobo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "Integer kobo: ₦1,500 is 150000.",
+            "example": 250000
+          },
+          "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        },
+        "additionalProperties": false
+      },
+      "MenuItemOptionGroupsResult": {
+        "type": "object",
+        "properties": {
+          "menuItemId": { "type": "string", "format": "uuid" },
+          "groupIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" }
+          }
+        },
+        "required": ["menuItemId", "groupIds"]
+      },
+      "MenuItemOptionGroups": {
+        "type": "object",
+        "properties": {
+          "groupIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "maxItems": 10,
+            "description": "Every group the dish offers, in the order the customer sees them. Replaces the list; [] takes them all off."
+          }
+        },
+        "required": ["groupIds"],
+        "additionalProperties": false
+      },
       "AdminStoreSettings": {
         "type": "object",
         "properties": {
@@ -2551,6 +2717,773 @@
           },
           "404": {
             "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/option-groups": {
+      "get": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Every option group with its options and dishes, archived ones included",
+        "responses": {
+          "200": {
+            "description": "The groups.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AdminOptionGroups" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Create an option group, e.g. Protein (min 1, max 1) or Sides (min 0, no max)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewOptionGroup" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "group": { "$ref": "#/components/schemas/AdminOptionGroup" }
+                  },
+                  "required": ["group"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT (field slug or label): that slug is taken.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/option-groups/{id}": {
+      "patch": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Rename a group or change its rule (from the next order, on every dish)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/OptionGroupPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "group": { "$ref": "#/components/schemas/AdminOptionGroup" }
+                  },
+                  "required": ["group"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/option-groups/{id}/archive": {
+      "post": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Archive a group: it leaves every dish and is no longer required",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "group": { "$ref": "#/components/schemas/AdminOptionGroup" }
+                  },
+                  "required": ["group"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/option-groups/{id}/restore": {
+      "post": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Restore an archived group",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "group": { "$ref": "#/components/schemas/AdminOptionGroup" }
+                  },
+                  "required": ["group"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/option-groups/{id}/options": {
+      "post": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Add an option to a group, e.g. Turkey for ₦500",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewMenuOption" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "option": { "$ref": "#/components/schemas/AdminMenuOption" }
+                  },
+                  "required": ["option"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT: the group is archived, or the slug is taken in this group (field slug or name).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/options/{id}": {
+      "patch": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Edit an option, including its price (placed orders keep theirs)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MenuOptionPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "option": { "$ref": "#/components/schemas/AdminMenuOption" }
+                  },
+                  "required": ["option"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/options/{id}/archive": {
+      "post": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Archive an option: it leaves the menu",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "option": { "$ref": "#/components/schemas/AdminMenuOption" }
+                  },
+                  "required": ["option"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/options/{id}/restore": {
+      "post": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Restore an archived option",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "option": { "$ref": "#/components/schemas/AdminMenuOption" }
+                  },
+                  "required": ["option"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/options/{id}/sold-out": {
+      "put": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Sold out for the rest of today (clears at Lagos midnight)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "option": { "$ref": "#/components/schemas/AdminMenuOption" }
+                  },
+                  "required": ["option"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Available again today",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "option": { "$ref": "#/components/schemas/AdminMenuOption" }
+                  },
+                  "required": ["option"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the field that failed is in error.field.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/menu-items/{id}/option-groups": {
+      "put": {
+        "tags": ["Admin: plate options"],
+        "security": [{ "staffSession": [] }],
+        "summary": "Set the groups a dish offers, in order (replaces the dish's list)",
+        "description": "Attach groups only once the site and the counter screen send optionIds: from then on, a required group (min 1 or more) refuses orders for this dish that pick nothing from it.",
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MenuItemOptionGroups" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Set (also when it was already so).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MenuItemOptionGroupsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: no staff session.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such dish, or (field groupIds) no such group.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT (field groupIds): a group being added is archived.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
