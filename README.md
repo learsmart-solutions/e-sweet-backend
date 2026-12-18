@@ -1,8 +1,20 @@
 # e-sweet-backend
 
-Backend API for e'sweet: accounts, menu, orders, payments, referrals and notifications.
+Backend API for e'sweet: customer and staff sign-in, menu, checkout, orders, payments, the kitchen board, receipts, emails and the owner's reports.
 
-e'sweet is a single-location take-out food business. Customers order online for pickup or delivery, and staff enter walk-in orders at the counter. This service runs the whole flow from menu to kitchen to delivery.
+e'sweet is a single-location take-out food business in Nigeria (one kitchen). Customers order on the website for pickup or delivery and pay online with Paystack; staff enter walk-in orders at the counter. A chef accepts each order and marks it ready, and in-house drivers deliver. This service runs the whole flow from menu to kitchen to delivery. Two frontends call it: the customer site (`e-sweet`) and the staff admin (`esweet_admin`).
+
+## Start here (new to the project?)
+
+Read in this order. An afternoon is enough to be productive.
+
+1. **This README**: run it locally, the environments, deploying to staging, the scripts, and [How to do common tasks](#how-to-do-common-tasks).
+2. **[HANDOVER.md](HANDOVER.md)**: what each module does, what is live, what is in flight and what is not built yet. Start there before picking up work.
+3. **[RUNBOOK.md](RUNBOOK.md)**: production set-up, launch, and what to do when something goes wrong.
+4. **The API itself**: run `npm run dev` and open <http://localhost:8787/api/docs> (Swagger UI). `openapi.json` in the repo is the same contract, and the frontends build against it.
+5. **The rules the code keeps** (in [HANDOVER.md](HANDOVER.md#6-rules-the-code-keeps)): money in integer kobo, the server prices everything, order status changes only through `orders.transition()`, no outside call inside a transaction, no personal data in logs.
+
+Your first day, in order: get access (GitHub repo, Cloudflare account, Neon project, and Paystack/Resend dashboards if you deploy), follow [Run locally](#run-locally-in-under-15-minutes), run the unit tests (`npm test`), set up the [integration tests](#integration-tests), then read one module end to end (`src/modules/checkout` is the smallest complete one).
 
 ## Stack
 
@@ -136,7 +148,7 @@ Email addresses are plain vars in `wrangler.jsonc`, per environment: `EMAIL_FROM
 
 ## Deploy to production
 
-Follow [RUNBOOK.md](RUNBOOK.md). `npm run deploy:production` refuses to run while `env.production` in `wrangler.jsonc` still holds a `<PLACEHOLDER>`, or from anything but a clean `main` at `origin/main`.
+Follow [RUNBOOK.md](RUNBOOK.md); the production switch is also summed up in [HANDOVER.md](HANDOVER.md#3-whats-live). `npm run deploy:production` refuses to run while `env.production` in `wrangler.jsonc` still holds a `<PLACEHOLDER>`, or from anything but a clean `main` at `origin/main`.
 
 ## Online payments (Paystack)
 
@@ -163,7 +175,9 @@ The customer pays Paystack's fee: turn on "customer pays fees" in the Paystack d
 | `npm run db:check` | Print the target database and check migrations, without connecting |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:seed` | Load the sample menu and store settings (never production; safe to run twice) |
+| `npm run deps:check` | Check module boundaries and layers (dependency-cruiser); CI runs it |
 | `npm run deploy:staging` | Deploy to staging (`wrangler deploy --env staging`) |
+| `npm run deploy:production` | Deploy to production; refuses placeholders and anything but a clean, up-to-date `main` (see RUNBOOK) |
 | `npm run admin:create` | Create a staff admin in the target database (see below) |
 
 ### Create a staff admin
@@ -189,7 +203,13 @@ createdb -U postgres esweet_test
 set -a; . ./.dev.vars.test; set +a; npm run test:int     # Git Bash
 ```
 
-Migrations are applied on the first connection. Most tests run inside a transaction that is always rolled back; `*.concurrent.test.ts` files commit for real and truncate their tables afterwards. In CI the database is a `postgres:17` service container.
+Migrations are applied on the first connection. Most test files drive the real app and commit for real, then clean up their own tables; a few (`tx.test.ts` and similar) run inside a transaction that is always rolled back. Files run one at a time, never in parallel. In CI the database is a `postgres:17` service container.
+
+Tips:
+- Use a separate `_test` database per worktree or branch you test in parallel (e.g. `esweet_menu_test`): tests truncate tables, so two runs on one database break each other.
+- A newly created test database also needs `DATABASE_BRANCH` set when you run `npm run db:migrate` by hand (any non-production name, e.g. `DATABASE_BRANCH=local-test`).
+- Password hashing is deliberately slow (Argon2id). If a suite times out in `beforeAll` on a slow machine, it is the machine; CI is the reference.
+- To run one file: `npx vitest run --project integration tests/integration/orders.test.ts`.
 
 API docs: `/api/docs` (Swagger UI) and `/api/openapi.json` are served when `APP_ENV` is `local`, `preview` or `staging`, and answer 404 in production.
 
@@ -197,23 +217,66 @@ API docs: `/api/docs` (Swagger UI) and `/api/openapi.json` are served when `APP_
 
 ```
 src/
-  index.ts          App entry: Hono app mounted under /api
+  index.ts          App entry: Hono app mounted under /api, every module's routes, the cron handler
   modules/          One folder per business area (orders, payments, catalog, ...)
                     Other modules may import only a module's index.ts
-  http/             HTTP plumbing shared by routes (request id, error handler, db handle, OpenAPI)
-  adapters/         Outside services (payments, SMS, email, storage)
-  jobs/             Scheduled jobs (Workers cron triggers)
+  http/             HTTP plumbing shared by routes (request id, CSRF, error handler, db handle, OpenAPI)
+  adapters/         Outside services (Paystack, Resend email), each behind an interface its module defines
+  jobs/             Scheduled jobs (Workers cron triggers); they only call module functions
   shared/           Code with no module dependencies (money, time, errors, logger, config, db, tx)
 tests/integration/  Tests that need a real database
 db/migrations/      Generated by drizzle-kit; never edit a merged migration
 db/seed/            Seed data for local development
+docs/research/      Design notes for the parts built from scratch (transactions, errors and audit, auth, plate options)
+scripts/            openapi, admin:create, the production deploy guard
 ```
+
+Inside a module, every feature has the same layers, in these files:
+
+| File | Layer | Holds |
+| --- | --- | --- |
+| `routes.ts` | Controller | Parse the request with the schemas, call **one** service function, return JSON. No rules. |
+| `schemas.ts` | DTOs | Zod request and response shapes (camelCase); these generate the OpenAPI file. |
+| `service.ts` | Service | Every business rule. Takes a `tx` so one action can span modules in one transaction. |
+| `repo.ts` | Repository | The only SQL for the module's tables. |
+| `tables.ts` | Entity | Drizzle table definitions; `npm run db:generate` turns changes into a migration. |
+| `index.ts` | Public surface | What other modules and `src/index.ts` may import. |
+
+A module with several features splits into one folder per feature (e.g. `identity/staff`, `identity/customer`, `identity/common`). `npm run deps:check` fails if a route imports a repo, a repo imports a service, or a module reaches into another module's files.
+
+## How to do common tasks
+
+**Add or change an endpoint**
+1. Shapes in the module's `schemas.ts` (every input validated with Zod; prices and totals are never read from a client).
+2. The rule in `service.ts`; SQL in `repo.ts`.
+3. The route in `routes.ts` with `createRoute` (success and error responses, auth, tags), mounted in `src/index.ts` if the module is new. Staff routes use `requireStaff()` and `requireRole(...)`; customer routes `requireCustomer()`; writes from browsers go through `csrf()`.
+4. Errors: throw `AppError('<CODE>', { field, message })`. New codes go in `src/shared/errors.ts` with their HTTP status and a default message (and in `errors.test.ts`).
+5. Tests: unit tests next to the code for pure rules; an integration test in `tests/integration/` for anything that touches the database or HTTP. For money, order status, permissions or idempotency, write the failing tests first.
+6. `npm run openapi` and commit `openapi.json`.
+
+**Change a table**
+1. Edit the module's `tables.ts`.
+2. `npm run db:generate -- --name <what_changed>`, then read the SQL. drizzle-kit sometimes orders statements so Postgres refuses them (e.g. a foreign key before the key it points at); fix the order by hand before merging.
+3. Try it on a database that already has rows, not only an empty one.
+4. Never edit a migration that is merged. Two open PRs that both add a migration get the same number: the second to merge regenerates its own.
+5. Say in the PR what the migration changes, whether old and new code can run side by side, and how to roll it back.
+
+**Admin change**: anything staff change (menu, prices, settings, roles) writes an `audit_log` row in the same transaction (`audit.record(tx, …)`); see the catalog admin functions for the pattern.
+
+**Add a scheduled job**: write the job as a module function that is safe to run twice, add it to the right schedule in `src/jobs/scheduled.ts`, and if it needs a new schedule, add the cron to `wrangler.jsonc` (`triggers.crons`) too.
+
+**Add a secret**: add the name to `secrets.required` in `wrangler.jsonc` (top level and every env) and to `.dev.vars.example`, read it through `src/shared/config.ts`, and set it in every environment with `npx wrangler secret put <NAME> --env <env>` *before* the next deploy (deploys fail until it is set). Never put the value in code, tests, commits or chat.
+
+**Send an email**: write to the outbox in the same transaction as the change that causes it (see `src/modules/notifications`); the every-minute job sends it. Never call Resend or Paystack while a transaction is open.
+
+**Seed menu data locally**: `npm run db:seed` loads the sample menu and store settings (safe to run twice; never production).
 
 ## Contributing
 
 1. Branch from `main` (`feat/...`, `fix/...` or `chore/...`).
-2. Keep PRs small: one task, ideally under about 400 changed lines.
-3. Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:int` before opening the PR, and `npm run openapi` if a route changed.
-4. Fill in the PR template, including the review checklist. Every PR into `main` is reviewed.
+2. Keep PRs small: one task, ideally under about 400 changed lines. Split bigger work into PRs that each leave `main` working.
+3. Run `npm run lint`, `npm run typecheck`, `npm test`, `npm run deps:check` and `npm run test:int` before opening the PR, and `npm run openapi` if a route changed.
+4. Fill in the PR template, including the review checklist. Paste real check output; say plainly what you did not run. Every PR into `main` is reviewed.
+5. After merging, deploy to staging from `main` (see above) and try the change there before it goes to production.
 
 Secrets go in `.dev.vars` locally and in Wrangler secrets when deployed, never in the repo.

@@ -30,7 +30,7 @@ $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServ
 
 ```powershell
 npx wrangler secret put BETTER_AUTH_SECRET --env production    # a new random value, never staging's
-npx wrangler secret put RESEND_API_KEY --env production
+npx wrangler secret put RESEND_API_KEY --env production       # for now the staging key (agreed 17 Dec); its own key later
 npx wrangler secret put PAYSTACK_SECRET_KEY --env production   # sk_live_…; the Worker refuses a test key here
 ```
 
@@ -64,13 +64,18 @@ npm run deploy:production
 
 It refuses to run while `env.production` holds a placeholder, or from anything but a clean `main` equal to `origin/main`. The output must name `e-sweet-api-production`, `APP_ENV ("production")` and the production Hyperdrive ID, and list three cron triggers.
 
-**d. Check it.**
+**d. Check the Worker, then switch the sites.**
+
+- `https://e-sweet-api-production.<subdomain>.workers.dev/api/health` returns `{"status":"ok"}`.
+- Merge the two one-line PRs that point the sites' `API` service binding at `e-sweet-api-production` (e-sweet #69 and e-sweet_admin #23, prepared as drafts), and let both sites deploy. Previews stay on staging. To go back, revert them.
+
+Then, on the live domains:
 
 - `https://<site>/api/health` returns `{"status":"ok"}`.
 - `https://<site>/api/docs` and `/api/health/db` return **404** (they are off in production).
 - `https://<site>/api/menu` answers (empty until the menu is entered).
 
-**e. Enter the business.** Sign in to the staff app as the admin: menu, prices, pack and delivery fees, opening hours. Invite the kitchen, counter and dispatch staff.
+**e. Enter the business.** The owner's admin account is the one `npm run admin:create` made in step b (it asks for email, name and a password; run it with the owner present so they type their own password, since staff have no password reset yet). Sign in to the staff app as the admin: menu, prices, pack and delivery fees, opening hours. Invite the kitchen, counter and dispatch staff.
 
 **f. Smoke test with real money.** Place a ₦100 order (a test item, then archive it), pay with a real card, check it reaches the kitchen board with its call-out number and the confirmation email arrives, move it to ready and completed, then refund it in the Paystack dashboard. Check `GET /api/admin/reports/daily` shows it.
 
@@ -97,7 +102,7 @@ npx wrangler rollback --env production
 
 | What | Who |
 | --- | --- |
-| Backend (API, database, jobs) | Ola |
+| Backend (API, database, jobs) | The backend team (see HANDOVER.md; Ola for one week after the handover) |
 | Frontend, routing, Paystack and Resend dashboards | Heritage |
 | Payments failing on Paystack's side | Paystack support, and status.paystack.com |
 | Workers or Hyperdrive down | cloudflarestatus.com |
