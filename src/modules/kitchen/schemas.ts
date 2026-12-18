@@ -46,7 +46,16 @@ export const BoardOrderSchema = z
       }),
     kitchenNote: z.string().nullable(),
     packCount: z.number().int(),
-    items: z.array(z.object({ name: z.string(), quantity: z.number().int() })),
+    items: z.array(
+      z.object({
+        name: z.string(),
+        quantity: z.number().int(),
+        note: z.string().nullable().openapi({ description: 'For this plate only.' }),
+        options: z
+          .array(z.object({ groupLabel: z.string(), name: z.string() }))
+          .openapi({ description: 'The plate’s picks, e.g. Protein: Turkey; Sides: Dodo.' }),
+      }),
+    ),
   })
   .openapi('BoardOrder');
 export type BoardOrder = z.infer<typeof BoardOrderSchema>;

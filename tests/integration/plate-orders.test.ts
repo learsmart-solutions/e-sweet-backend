@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { listBoard } from '../../src/modules/orders';
 import { fixedClock } from '../../src/shared/time';
 import {
   FakeEmail,
@@ -383,5 +384,101 @@ describe('POST /api/orders with plate options', () => {
         [order.code, OPT.chicken],
       ),
     ).rejects.toThrow();
+  });
+});
+
+describe('reading orders with plate options', () => {
+  const placed = async () => {
+    const who = await completeCustomer();
+    const res = await placeOrder(who.cookie, twoPlates);
+    expect(res.status).toBe(201);
+    return { cookie: who.cookie, code: ((await res.json()) as { code: string }).code };
+  };
+
+  it('GET /orders/{code} shows each line’s picks (with ids, for reorder) and note', async () => {
+    const { cookie, code } = await placed();
+
+    const res = await client.call('GET', `/orders/${code}`, { cookie });
+
+    expect(res.status).toBe(200);
+    const items = ((await res.json()) as { items: unknown[] }).items;
+    expect(items).toEqual([
+      {
+        menuItemId: ID.jollof,
+        name: 'Party jollof rice',
+        unitPriceKobo: 450000,
+        quantity: 1,
+        lineTotalKobo: 450000,
+        note: null,
+        options: [
+          { id: OPT.turkey, groupLabel: 'Protein', name: 'Turkey', priceKobo: 50000 },
+          { id: OPT.dodo, groupLabel: 'Sides', name: 'Dodo', priceKobo: 50000 },
+          { id: OPT.moin, groupLabel: 'Sides', name: 'Moin-moin', priceKobo: 100000 },
+        ],
+      },
+      {
+        menuItemId: ID.jollof,
+        name: 'Party jollof rice',
+        unitPriceKobo: 250000,
+        quantity: 2,
+        lineTotalKobo: 500000,
+        note: 'Less pepper',
+        options: [{ id: OPT.chicken, groupLabel: 'Protein', name: 'Chicken', priceKobo: 0 }],
+      },
+      {
+        menuItemId: ID.suya,
+        name: 'Suya',
+        unitPriceKobo: 300000,
+        quantity: 1,
+        lineTotalKobo: 300000,
+        note: null,
+        options: [],
+      },
+    ]);
+  });
+
+  it('the kitchen board shows each plate’s picks and note under the dish', async () => {
+    const { code } = await placed();
+    await conn.client.query(
+      `update orders set status = 'received', received_at = now() where code = $1`,
+      [code],
+    );
+
+    const entry = (await listBoard(conn.db)).find((e) => e.code === code)!;
+
+    expect(entry.items).toEqual([
+      {
+        name: 'Party jollof rice',
+        quantity: 1,
+        note: null,
+        options: [
+          { groupLabel: 'Protein', name: 'Turkey' },
+          { groupLabel: 'Sides', name: 'Dodo' },
+          { groupLabel: 'Sides', name: 'Moin-moin' },
+        ],
+      },
+      {
+        name: 'Party jollof rice',
+        quantity: 2,
+        note: 'Less pepper',
+        options: [{ groupLabel: 'Protein', name: 'Chicken' }],
+      },
+      { name: 'Suya', quantity: 1, note: null, options: [] },
+    ]);
+  });
+
+  it('an order placed before plate options shows no picks and no notes', async () => {
+    const { cookie, code } = await placed();
+    // As an order from before the feature: lines only, nothing in order_item_options.
+    await conn.client.query(
+      `delete from order_item_options using orders
+        where orders.id = order_item_options.order_id and orders.code = $1`,
+      [code],
+    );
+
+    const res = await client.call('GET', `/orders/${code}`, { cookie });
+
+    const items = ((await res.json()) as { items: { options: unknown[] }[] }).items;
+    expect(items.map((i) => i.options)).toEqual([[], [], []]);
   });
 });

@@ -22,6 +22,8 @@ describe('ReceiptSchema', () => {
         unitPriceKobo: 250000,
         quantity: 2,
         lineTotalKobo: 500000,
+        note: null,
+        options: [],
       },
     ],
     subtotalKobo: 500000,

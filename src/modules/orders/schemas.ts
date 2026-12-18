@@ -49,9 +49,28 @@ export const OrderCodeParam = z.object({
 export const OrderItemSchema = z.object({
   menuItemId: z.uuid(),
   name: z.string(),
-  unitPriceKobo: z.number().int(),
+  unitPriceKobo: z
+    .number()
+    .int()
+    .openapi({ description: 'One plate as placed: the dish plus its picks.' }),
   quantity: z.number().int(),
   lineTotalKobo: z.number().int(),
+  note: z.string().nullable().openapi({ description: "The customer's note for this plate." }),
+  options: z
+    .array(
+      z.object({
+        id: z
+          .uuid()
+          .openapi({ description: "The option's id, to put the same plate back in the bag." }),
+        groupLabel: z.string(),
+        name: z.string(),
+        priceKobo: z.number().int(),
+      }),
+    )
+    .openapi({
+      description:
+        'The picks as they were when the order was placed, in the menu’s order. Empty for orders without picks.',
+    }),
 });
 
 /** An order as its customer sees it. Amounts are those it was placed with, in kobo. */
