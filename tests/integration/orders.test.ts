@@ -230,6 +230,43 @@ describe('POST /api/orders', () => {
     expect(await count('select count(*) as n from orders')).toBe(0);
   });
 
+  it('takes a saved address as it is: directions null, and the extra fields are ignored', async () => {
+    const who = await completeCustomer();
+    const saved = await (
+      await client.call('POST', '/me/addresses', {
+        cookie: who.cookie,
+        body: { label: 'Home', street: '20A Idiroko Road', area: 'Sango Otta' },
+      })
+    ).json();
+    expect(saved).toMatchObject({ state: 'Ogun', directions: null });
+
+    const res = await placeOrder(who.cookie, { ...deliveryBody, address: saved });
+
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as Order).address).toEqual({
+      street: '20A Idiroko Road',
+      area: 'Sango Otta',
+      state: 'Ogun',
+      directions: null,
+    });
+  });
+
+  it('a delivery address with no state is in Ogun; any other state is refused', async () => {
+    const who = await completeCustomer();
+    const noState: Record<string, unknown> = { ...ADDRESS };
+    delete noState.state;
+    const placed = await placeOrder(who.cookie, { ...deliveryBody, address: noState });
+    expect(placed.status).toBe(201);
+    expect(((await placed.json()) as Order).address).toMatchObject({ state: 'Ogun' });
+
+    const res = await placeOrder(who.cookie, {
+      ...deliveryBody,
+      address: { ...ADDRESS, state: 'Lagos' },
+    });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({ code: 'VALIDATION_ERROR', field: 'address.state' });
+  });
+
   it('places a pickup order with no delivery fee and no address', async () => {
     const who = await completeCustomer();
     const res = await placeOrder(who.cookie, {
