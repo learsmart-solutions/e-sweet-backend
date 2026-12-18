@@ -21,11 +21,17 @@ export const insertMessage = async (exec: Executor, message: NewMessage): Promis
       .returning({ id: notificationOutbox.id })
   ).length === 1;
 
-/** Most tries for a message: payment alerts get more than customer emails. */
+/** Most tries for a message: messages to the business get more than customer emails. */
 export type AttemptLimits = { customer: number; alert: number };
 
+/** Messages to the business (no customer): payment alerts and the owner's daily report. */
+export const BUSINESS_KINDS = ['payment_needs_attention', 'owner_daily_report'] as const;
+
 const limitFor = (limits: AttemptLimits) =>
-  sql`case when kind = 'payment_needs_attention' then ${limits.alert}::int else ${limits.customer}::int end`;
+  sql`case when kind in (${sql.join(
+    BUSINESS_KINDS.map((kind) => sql`${kind}`),
+    sql`, `,
+  )}) then ${limits.alert}::int else ${limits.customer}::int end`;
 
 /**
  * Gives up messages left sending by a run that died, once they have used every attempt: without
@@ -141,6 +147,16 @@ export const deleteFinishedBefore = async (exec: Executor, days: number): Promis
   ).length;
 
 /** Messages of this kind not sent yet: pending, being sent, or given up (failed). */
+/** Whether a message with this dedupe key was ever queued (whatever became of it). */
+export const messageQueued = async (exec: Executor, dedupeKey: string): Promise<boolean> =>
+  (
+    await exec
+      .select({ id: notificationOutbox.id })
+      .from(notificationOutbox)
+      .where(eq(notificationOutbox.dedupeKey, dedupeKey))
+      .limit(1)
+  ).length === 1;
+
 export const countUnsent = async (exec: Executor, kind: NotificationKind): Promise<number> => {
   const [row] = await exec
     .select({ n: sql<number>`count(*)::int` })
