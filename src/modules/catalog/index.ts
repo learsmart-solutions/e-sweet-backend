@@ -14,5 +14,6 @@ export {
   updateCategory,
   updateMenuItem,
   type AdminOptions,
+  type PricingOptionGroup,
 } from './service';
 export type { CategorySeed, ItemSeed, PricingRow } from './repo';

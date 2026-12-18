@@ -1,4 +1,4 @@
-import { quote } from '../checkout';
+import { quote, type Quote } from '../checkout';
 import { normaliseNigerianPhone, type Customer } from '../identity';
 import { queueCustomerOrderEmail, queuePaymentAlert } from '../notifications';
 import { AppError } from '../../shared/errors';
@@ -118,6 +118,33 @@ const contactFor = (customer: Customer, input: CreateOrderInput) => {
   return { name: `${customer.firstName} ${customer.lastName}`, phone };
 };
 
+/** Copies the priced lines onto the order: names, plate prices, notes and every pick. */
+const insertLines = (tx: Tx, orderId: string, priced: Quote) =>
+  insertOrderItems(
+    tx,
+    priced.lines.map((line, position) => ({
+      orderId,
+      menuItemId: line.menuItemId,
+      position,
+      name: line.name,
+      unitPriceKobo: line.unitPriceKobo,
+      quantity: line.quantity,
+      needsPack: line.needsPack,
+      note: line.note,
+    })),
+    priced.lines.flatMap((line, position) =>
+      line.options.map((option, pickPosition) => ({
+        orderId,
+        position,
+        pickPosition,
+        optionId: option.id,
+        groupLabel: option.groupLabel,
+        name: option.name,
+        priceKobo: option.priceKobo,
+      })),
+    ),
+  );
+
 /**
  * Places a web order for a signed-in customer with a complete profile. Same key and body as an
  * earlier call: that order again (replayed: true). Same key, other body: IDEMPOTENCY_KEY_REUSED.
@@ -165,18 +192,7 @@ export const createWebOrder = async (
       }
       if (!row) throw new Error('No free order code after several tries.');
 
-      await insertOrderItems(
-        tx,
-        priced.lines.map((line, position) => ({
-          orderId: row.id,
-          menuItemId: line.menuItemId,
-          position,
-          name: line.name,
-          unitPriceKobo: line.unitPriceKobo,
-          quantity: line.quantity,
-          needsPack: line.needsPack,
-        })),
-      );
+      await insertLines(tx, row.id, priced);
       await insertOrderEvent(tx, {
         orderId: row.id,
         fromStatus: null,
@@ -648,18 +664,7 @@ export const createCounterOrder = async (
         row = await insertOrder(tx, newOrderCode(), values);
       }
       if (!row) throw new Error('No free order code after several tries.');
-      await insertOrderItems(
-        tx,
-        priced.lines.map((line, position) => ({
-          orderId: row.id,
-          menuItemId: line.menuItemId,
-          position,
-          name: line.name,
-          unitPriceKobo: line.unitPriceKobo,
-          quantity: line.quantity,
-          needsPack: line.needsPack,
-        })),
-      );
+      await insertLines(tx, row.id, priced);
       await insertOrderEvent(tx, {
         orderId: row.id,
         fromStatus: null,

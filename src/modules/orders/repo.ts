@@ -5,6 +5,7 @@ import {
   orderDayNumbers,
   orderEvents,
   orderFeed,
+  orderItemOptions,
   orderItems,
   orders,
   type OrderStatus,
@@ -63,8 +64,14 @@ export const insertOrder = async (
       .returning()
   )[0];
 
-export const insertOrderItems = async (tx: Tx, rows: (typeof orderItems.$inferInsert)[]) => {
+/** The order's lines, then the picks on them (each pick points at its line). */
+export const insertOrderItems = async (
+  tx: Tx,
+  rows: (typeof orderItems.$inferInsert)[],
+  picks: (typeof orderItemOptions.$inferInsert)[] = [],
+) => {
   await tx.insert(orderItems).values(rows);
+  if (picks.length > 0) await tx.insert(orderItemOptions).values(picks);
 };
 
 export const insertOrderEvent = async (tx: Tx, event: NewOrderEvent) => {

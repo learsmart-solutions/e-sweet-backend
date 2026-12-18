@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   pgTable,
@@ -218,9 +219,9 @@ export const orders = pgTable(
 );
 
 /**
- * A copy of each line as it was when the order was placed. The key is (order_id, menu_item_id),
- * so an item appears once per order and the client merges repeated lines. When items get options
- * (extra meat, spice level), the same item can sit on two lines and this key has to change.
+ * A copy of each line as it was when the order was placed. The key is (order_id, position): the
+ * same dish can sit on several lines, one per plate with its own picks (order_item_options).
+ * unit_price_kobo is one plate: the dish plus its picks, so line total = unit price × quantity.
  */
 export const orderItems = pgTable(
   'order_items',
@@ -235,12 +236,46 @@ export const orderItems = pgTable(
     unitPriceKobo: bigint('unit_price_kobo', { mode: 'number' }).notNull(),
     quantity: integer('quantity').notNull(),
     needsPack: boolean('needs_pack').notNull(),
+    /** For the kitchen, about this plate only. */
+    note: text('note'),
   },
   (t) => [
-    primaryKey({ name: 'order_items_pkey', columns: [t.orderId, t.menuItemId] }),
+    primaryKey({ name: 'order_items_pkey', columns: [t.orderId, t.position] }),
     check('order_items_quantity_chk', sql`${t.quantity} between 1 and 50`),
     check('order_items_position_chk', sql`${t.position} >= 0`),
     check('order_items_price_chk', sql`${t.unitPriceKobo} > 0`),
+  ],
+);
+
+/**
+ * A copy of each pick on a line (Turkey, Dodo) as it was when the order was placed. option_id has
+ * no foreign key: the copy stands on its own, whatever later happens to the option. (Unlike
+ * order_items.menu_item_id, which has one, from migration 0008; menu items are only archived.)
+ */
+export const orderItemOptions = pgTable(
+  'order_item_options',
+  {
+    orderId: uuid('order_id').notNull(),
+    position: integer('position').notNull(),
+    /** 0, 1, 2… in the menu's order of the line's picks. */
+    pickPosition: integer('pick_position').notNull(),
+    optionId: uuid('option_id').notNull(),
+    groupLabel: text('group_label').notNull(),
+    name: text('name').notNull(),
+    priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'order_item_options_pkey',
+      columns: [t.orderId, t.position, t.pickPosition],
+    }),
+    foreignKey({
+      name: 'order_item_options_line_fk',
+      columns: [t.orderId, t.position],
+      foreignColumns: [orderItems.orderId, orderItems.position],
+    }).onDelete('restrict'),
+    check('order_item_options_price_chk', sql`${t.priceKobo} >= 0`),
+    check('order_item_options_pick_position_chk', sql`${t.pickPosition} >= 0`),
   ],
 );
 

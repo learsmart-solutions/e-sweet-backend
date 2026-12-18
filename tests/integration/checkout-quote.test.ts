@@ -135,19 +135,12 @@ describe('POST /api/checkout/quote', () => {
     }
   });
 
-  it('refuses an empty bag, bad quantities and the same item twice', async () => {
+  it('refuses an empty bag and bad quantities', async () => {
     const bad = [
       { fulfilmentType: 'pickup', items: [] },
       { fulfilmentType: 'pickup', items: [{ menuItemId: ID.suya, quantity: 0 }] },
       { fulfilmentType: 'pickup', items: [{ menuItemId: ID.suya, quantity: 51 }] },
       { fulfilmentType: 'pickup', items: [{ menuItemId: ID.suya, quantity: 1.5 }] },
-      {
-        fulfilmentType: 'pickup',
-        items: [
-          { menuItemId: ID.suya, quantity: 1 },
-          { menuItemId: ID.suya, quantity: 2 },
-        ],
-      },
       { fulfilmentType: 'drone', items: [{ menuItemId: ID.suya, quantity: 1 }] },
     ];
     for (const body of bad) {
@@ -155,6 +148,18 @@ describe('POST /api/checkout/quote', () => {
       expect(res.status, JSON.stringify(body)).toBe(422);
       expect((await errorOf(res)).code).toBe('VALIDATION_ERROR');
     }
+  });
+
+  it('accepts the same item on two lines (plates with different picks), priced separately', async () => {
+    const res = await quote({
+      fulfilmentType: 'pickup',
+      items: [
+        { menuItemId: ID.suya, quantity: 1 },
+        { menuItemId: ID.suya, quantity: 2 },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ subtotalKobo: 900000, packCount: 3 });
   });
 
   it('refuses a bag whose total would pass the largest amount, instead of failing', async () => {

@@ -74,10 +74,16 @@ const groupOptions = (rows: readonly OptionRow[], today: string): Map<string, Op
   return byItem;
 };
 
+/** A required group (min > 0) with fewer options left today than it requires can't be filled. */
+const cannotBeFilled = (group: OptionGroup): boolean =>
+  group.options.filter((option) => option.available).length < group.min;
+
 /**
- * Groups rows (already in display order) into categories. An item is sold out today only when
- * its date is today in Lagos; yesterday's date means it is available again. Categories with no
- * active items are left out. Each item carries its option groups (empty when it has none).
+ * Groups rows (already in display order) into categories. An item is sold out today when its date
+ * is today in Lagos (yesterday's date means it is available again), or when one of its required
+ * option groups can't be filled today (the last protein ran out), so customers can't add a dish
+ * checkout would refuse. Categories with no active items are left out. Each item carries its
+ * option groups (empty when it has none).
  */
 export const buildMenu = (
   rows: readonly MenuRow[],
@@ -92,6 +98,7 @@ export const buildMenu = (
       category = { id: row.categoryId, slug: row.categorySlug, name: row.categoryName, items: [] };
       categories.push(category);
     }
+    const optionGroups = options.get(row.itemId) ?? [];
     category.items.push({
       id: row.itemId,
       slug: row.itemSlug,
@@ -101,8 +108,8 @@ export const buildMenu = (
       badge: row.badge,
       category: row.categoryName,
       image: row.imageUrl,
-      soldOutToday: row.soldOutOn === today,
-      optionGroups: options.get(row.itemId) ?? [],
+      soldOutToday: row.soldOutOn === today || optionGroups.some(cannotBeFilled),
+      optionGroups,
     });
   }
   return { categories };
@@ -113,9 +120,50 @@ export const getMenu = async (db: Executor, clock: Clock): Promise<Menu> => {
   return buildMenu(rows, lagosDate(clock.now()), optionRows);
 };
 
-/** Menu items by id, with what checkout needs to price them; unknown ids are left out. */
-export const itemsForPricing = (db: Executor, ids: readonly string[]): Promise<PricingRow[]> =>
-  listPricingRows(db, ids);
+/** A dish's option group as checkout prices it: every live option, with its sold-out date. */
+export type PricingOptionGroup = {
+  id: string;
+  label: string;
+  min: number;
+  max: number | null;
+  options: { id: string; name: string; priceKobo: number; soldOutOn: string | null }[];
+};
+
+/**
+ * Menu items by id, with what checkout needs to price them, their option groups included (same
+ * rules as the menu: archived groups and options left out). Unknown ids are left out.
+ */
+export const itemsForPricing = async (
+  db: Executor,
+  ids: readonly string[],
+): Promise<(PricingRow & { optionGroups: PricingOptionGroup[] })[]> => {
+  const rows = await listPricingRows(db, ids);
+  const byItem = new Map<string, PricingOptionGroup[]>();
+  for (const row of await listActiveOptionRows(db, ids)) {
+    let groups = byItem.get(row.menuItemId);
+    if (!groups) byItem.set(row.menuItemId, (groups = []));
+    let group = groups.at(-1);
+    if (group?.id !== row.groupId) {
+      group = {
+        id: row.groupId,
+        label: row.groupLabel,
+        min: row.minPicks,
+        max: row.maxPicks,
+        options: [],
+      };
+      groups.push(group);
+    }
+    if (row.optionId !== null) {
+      group.options.push({
+        id: row.optionId,
+        name: row.optionName!,
+        priceKobo: row.priceKobo!,
+        soldOutOn: row.soldOutOn,
+      });
+    }
+  }
+  return rows.map((row) => ({ ...row, optionGroups: byItem.get(row.id) ?? [] }));
+};
 
 /** Loads sample or launch menu data. Safe to run twice (upserts on slug). Used by db/seed only. */
 export const seedCatalog = async (

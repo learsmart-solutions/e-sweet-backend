@@ -62,6 +62,7 @@
                   "INVITE_INVALID",
                   "STORE_CLOSED",
                   "ITEM_UNAVAILABLE",
+                  "OPTIONS_INVALID",
                   "ORDER_NOT_PAYABLE",
                   "PAYMENT_IN_PROGRESS",
                   "AMOUNT_BELOW_TOTAL",
@@ -904,7 +905,29 @@
               "properties": {
                 "menuItemId": { "type": "string", "format": "uuid" },
                 "name": { "type": "string" },
-                "unitPriceKobo": { "type": "integer" },
+                "basePriceKobo": {
+                  "type": "integer",
+                  "description": "The dish's own price."
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string", "format": "uuid" },
+                      "groupLabel": { "type": "string" },
+                      "name": { "type": "string" },
+                      "priceKobo": { "type": "integer" }
+                    },
+                    "required": ["id", "groupLabel", "name", "priceKobo"]
+                  },
+                  "description": "The picks, in the order the menu lists them."
+                },
+                "note": { "type": ["string", "null"] },
+                "unitPriceKobo": {
+                  "type": "integer",
+                  "description": "One plate: the dish plus its picks."
+                },
                 "quantity": { "type": "integer" },
                 "lineTotalKobo": { "type": "integer" },
                 "needsPack": { "type": "boolean" }
@@ -912,6 +935,9 @@
               "required": [
                 "menuItemId",
                 "name",
+                "basePriceKobo",
+                "options",
+                "note",
                 "unitPriceKobo",
                 "quantity",
                 "lineTotalKobo",
@@ -953,7 +979,18 @@
               "type": "object",
               "properties": {
                 "menuItemId": { "type": "string", "format": "uuid" },
-                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 },
+                "optionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "maxItems": 10,
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                },
+                "note": {
+                  "type": ["string", "null"],
+                  "maxLength": 140,
+                  "description": "For the kitchen, about this plate only (e.g. \"Less pepper\"). Left out, null or blank: none."
+                }
               },
               "required": ["menuItemId", "quantity"]
             },
@@ -1093,7 +1130,18 @@
               "type": "object",
               "properties": {
                 "menuItemId": { "type": "string", "format": "uuid" },
-                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 },
+                "optionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "maxItems": 10,
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                },
+                "note": {
+                  "type": ["string", "null"],
+                  "maxLength": 140,
+                  "description": "For the kitchen, about this plate only (e.g. \"Less pepper\"). Left out, null or blank: none."
+                }
               },
               "required": ["menuItemId", "quantity"]
             },
@@ -1159,7 +1207,18 @@
               "type": "object",
               "properties": {
                 "menuItemId": { "type": "string", "format": "uuid" },
-                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 50 },
+                "optionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "maxItems": 10,
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                },
+                "note": {
+                  "type": ["string", "null"],
+                  "maxLength": 140,
+                  "description": "For the kitchen, about this plate only (e.g. \"Less pepper\"). Left out, null or blank: none."
+                }
               },
               "required": ["menuItemId", "quantity"]
             },
@@ -3219,7 +3278,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3227,7 +3286,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_ERROR",
+            "description": "VALIDATION_ERROR, or OPTIONS_INVALID (field items.<i>.optionIds): a pick not offered for the dish, or too few or too many picks for one of its groups (the message names the group).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3298,7 +3357,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3306,7 +3365,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_ERROR, INVALID_PHONE or IDEMPOTENCY_KEY_REUSED.",
+            "description": "VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field items.<i>.optionIds): a pick not offered for the dish, or too few or too many for a group.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3449,7 +3508,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE (field items.<i>.menuItemId).",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -3457,7 +3516,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_ERROR, INVALID_PHONE or IDEMPOTENCY_KEY_REUSED.",
+            "description": "VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field items.<i>.optionIds): a pick not offered for the dish, or too few or too many for a group.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

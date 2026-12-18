@@ -34,19 +34,19 @@ What they agree on: groups with min and max, attached to dishes, and the name an
 - `GET /menu`: each item gets `optionGroups: [{ id, slug, label, min, max, options: [{ id, name, priceKobo, available }] }]`, empty when it has none. Prices are in **kobo**, like every other price in the API (the request said naira). The site already divides `priceKobo`.
 
 **Bag and pricing** (checkout):
-- A cart line becomes `{ menuItemId, quantity, optionIds?: uuid[] (≤ 10, no repeats), note?: string (≤ 140, trimmed) }`.
+- A cart line becomes `{ menuItemId, quantity, optionIds?: uuid[] (≤ 10, no repeats), note?: string (≤ 140, trimmed) }`. Both may also be null, which means none.
 - The "each dish once" rule goes: the same dish may be on several lines (one plate each, or quantity > 1 for identical plates). The bag stays at most 30 lines.
 - `priceCart` stays pure and checks each line:
   - every picked option belongs to a group attached to that dish;
   - each group's count is between its min and max;
   - no picked option is archived or sold out today.
-  - A missing protein or too many sides gets a new code, `OPTIONS_INVALID` (422, field `items.<i>.optionIds`, with a message naming the group). A sold-out option gets `ITEM_UNAVAILABLE`, as a dish does.
+  - A missing protein or too many sides gets a new code, `OPTIONS_INVALID` (422, field `items.<i>.optionIds`, with a message naming the group). A sold-out option gets `ITEM_UNAVAILABLE`, as a dish does. On the menu, a dish whose required group has fewer options left today than its `min` shows `soldOutToday: true`, so customers can't add what checkout would refuse.
 - Line price: `unitPriceKobo = dish price + sum(option prices)`, and the line total is that times quantity, all through `shared/money.ts`. The quote line also returns `basePriceKobo` and `options: [{ id, groupLabel, name, priceKobo }]`, so the bag can show the server's price for each plate.
 - **Packs (assumed, to confirm with Heritage):** options go in the dish's pack, so they add no pack fee. Dishes' packs work as today.
 
 **Orders** (orders module, migration):
 - `order_items` key changes from `(order_id, menu_item_id)` to `(order_id, position)`. Positions are already 0, 1, 2… per order, so existing rows fit. Add `note text null`.
-- `unit_price_kobo` keeps the dish's price at the time; a new `order_item_options` table holds `(order_id, position)` → order_items, option_id (no foreign key, like `menu_item_id`, so archived options never block anything), group_label, name, price_kobo, pick_position.
+- `unit_price_kobo` holds one **plate's** price (dish plus picks) at the time, so every existing reader (order view, receipt, kitchen) still gets line total = unit price × quantity. (Changed while building PR 2: the first draft kept only the dish's price there.) A new `order_item_options` table holds `(order_id, position)` → order_items, option_id (no foreign key, so the copy stands on its own whatever happens to the option later; `order_items.menu_item_id`, by contrast, has one since migration 0008), group_label, name, price_kobo, pick_position.
 - The order total is computed exactly as the quote is, inside the existing order transaction. Nothing new runs outside it.
 - Read side: `/me/orders`, order detail, the kitchen board and the receipt show "Turkey · Dodo, Moi-moi" and the note under the dish. Older orders simply have no options.
 
@@ -55,7 +55,7 @@ What they agree on: groups with min and max, attached to dishes, and the name an
 - **Option sold out or price changed between quote and order:** the order reprices from the database in its own transaction. A sold-out option is refused, and a price change shows up in the server's total (as with dishes today).
 - **Client-sent prices:** never read. Only ids go in.
 - **Option moved to another group or detached from the dish:** the pick no longer belongs, so it gets `OPTIONS_INVALID`. Old orders are unaffected thanks to their copies.
-- **Old site or admin still sending lines without `optionIds`:** fine for dishes with no required group. A dish with a required protein would refuse them. So the rollout order is: **API first, with no groups attached**, so nothing changes; then the site and the admin's counter screen ship; then the groups are attached. The admin's counter orders need the same picker, and that's Heritage's side.
+- **Old site or admin still sending lines without `optionIds`:** fine for dishes with no required group. A dish with a required protein would refuse them. So the rollout order is: **the API first, with #42 (checkout and order copies) and #44 (picks on the kitchen board, receipt and order views) both deployed and no groups attached**, so nothing changes; then the site and the admin's counter screen ship and send `optionIds`; then the owner attaches the groups (#45). #42 alone stores the picks, but without #44 the kitchen wouldn't see them. The admin's counter orders need the same picker, and that's Heritage's side.
 - **Concurrent sold-out toggle while an order is placed:** the same as dishes today. Whichever commits first wins, and nothing is left half-written.
 
 **Rejected:** B, for the reasons in the table. C, because add-on prices differ from stand-alone prices and proteins aren't menu items. Square and Uber features like nested modifiers and per-channel prices are built for a scale we don't have.

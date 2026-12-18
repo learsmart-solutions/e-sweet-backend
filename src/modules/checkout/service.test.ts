@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from '../../shared/errors';
-import type { QuoteInput } from './schemas';
-import { priceCart, type PricingItem, type PricingStore } from './service';
+import { CartLinesSchema, type QuoteInput } from './schemas';
+import { priceCart, type PricingGroup, type PricingItem, type PricingStore } from './service';
 
 const TODAY = '2026-12-07';
 const JOLLOF = '11111111-1111-4111-8111-111111111111';
@@ -16,9 +16,26 @@ const items: PricingItem[] = [
     needsPack: true,
     soldOutOn: null,
     listed: true,
+    optionGroups: [],
   },
-  { id: COKE, name: 'Coke', priceKobo: 50000, needsPack: false, soldOutOn: null, listed: true },
-  { id: SUYA, name: 'Suya', priceKobo: 300000, needsPack: true, soldOutOn: null, listed: true },
+  {
+    id: COKE,
+    name: 'Coke',
+    priceKobo: 50000,
+    needsPack: false,
+    soldOutOn: null,
+    listed: true,
+    optionGroups: [],
+  },
+  {
+    id: SUYA,
+    name: 'Suya',
+    priceKobo: 300000,
+    needsPack: true,
+    soldOutOn: null,
+    listed: true,
+    optionGroups: [],
+  },
 ];
 const store: PricingStore = {
   open: true,
@@ -62,6 +79,9 @@ describe('priceCart', () => {
         {
           menuItemId: JOLLOF,
           name: 'Party jollof rice',
+          basePriceKobo: 250000,
+          options: [],
+          note: null,
           unitPriceKobo: 250000,
           quantity: 2,
           lineTotalKobo: 500000,
@@ -70,6 +90,9 @@ describe('priceCart', () => {
         {
           menuItemId: COKE,
           name: 'Coke',
+          basePriceKobo: 50000,
+          options: [],
+          note: null,
           unitPriceKobo: 50000,
           quantity: 1,
           lineTotalKobo: 50000,
@@ -196,5 +219,274 @@ describe('priceCart', () => {
       ),
     );
     expect(error.code).toBe('STORE_CLOSED');
+  });
+});
+
+// ---- Plate options ----------------------------------------------------------------------------
+
+const PLATE = '44444444-4444-4444-8444-444444444444';
+const opt = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const CHICKEN = opt(1);
+const TURKEY = opt(2);
+const GOAT = opt(3);
+const DODO = opt(11);
+const MOIN = opt(12);
+const EGG = opt(13);
+const SLAW = opt(14);
+const PEPPER = opt(21);
+
+const protein: PricingGroup = {
+  id: 'g-protein',
+  label: 'Protein',
+  min: 1,
+  max: 1,
+  options: [
+    { id: CHICKEN, name: 'Chicken', priceKobo: 0, soldOutOn: null },
+    { id: TURKEY, name: 'Turkey', priceKobo: 50000, soldOutOn: null },
+    { id: GOAT, name: 'Goat meat', priceKobo: 70000, soldOutOn: null },
+  ],
+};
+const sides: PricingGroup = {
+  id: 'g-sides',
+  label: 'Sides',
+  min: 0,
+  max: 3,
+  options: [
+    { id: DODO, name: 'Dodo', priceKobo: 50000, soldOutOn: null },
+    { id: MOIN, name: 'Moin-moin', priceKobo: 100000, soldOutOn: null },
+    { id: EGG, name: 'Boiled egg', priceKobo: 30000, soldOutOn: null },
+    { id: SLAW, name: 'Coleslaw', priceKobo: 40000, soldOutOn: null },
+  ],
+};
+/** Jollof plate: Protein (pick 1) and Sides (up to 3). Pepper sauce is on no group of it. */
+const plate = (groups: PricingGroup[] = [protein, sides]): PricingItem => ({
+  id: PLATE,
+  name: 'Jollof plate',
+  priceKobo: 250000,
+  needsPack: true,
+  soldOutOn: null,
+  listed: true,
+  optionGroups: groups,
+});
+const withPlate = (groups?: PricingGroup[]) => [...items, plate(groups)];
+const platePrice = (
+  lines: { optionIds?: string[]; quantity?: number; note?: string }[],
+  groups?: PricingGroup[],
+) =>
+  price(
+    {
+      fulfilmentType: 'pickup',
+      items: lines.map((l) => ({ menuItemId: PLATE, quantity: l.quantity ?? 1, ...l })),
+    },
+    { items: withPlate(groups) },
+  );
+const plateError = (optionIds: string[], groups?: PricingGroup[]) =>
+  errorFrom(() => platePrice([{ optionIds }], groups));
+
+describe('priceCart: plate options', () => {
+  it('prices the plate as the dish plus its picks, times the quantity', () => {
+    const quote = platePrice([{ optionIds: [TURKEY, DODO, MOIN], quantity: 2 }]);
+
+    expect(quote.lines).toEqual([
+      {
+        menuItemId: PLATE,
+        name: 'Jollof plate',
+        basePriceKobo: 250000,
+        options: [
+          { id: TURKEY, groupLabel: 'Protein', name: 'Turkey', priceKobo: 50000 },
+          { id: DODO, groupLabel: 'Sides', name: 'Dodo', priceKobo: 50000 },
+          { id: MOIN, groupLabel: 'Sides', name: 'Moin-moin', priceKobo: 100000 },
+        ],
+        note: null,
+        unitPriceKobo: 450000,
+        quantity: 2,
+        lineTotalKobo: 900000,
+        needsPack: true,
+      },
+    ]);
+    expect(quote).toMatchObject({ subtotalKobo: 900000, packCount: 2, totalKobo: 980000 });
+  });
+
+  it('a ₦0 default counts as a pick and adds nothing', () => {
+    const quote = platePrice([{ optionIds: [CHICKEN] }]);
+    expect(quote.lines[0]).toMatchObject({ unitPriceKobo: 250000, lineTotalKobo: 250000 });
+  });
+
+  it('lists picks in the menu’s order, whatever order they were sent in', () => {
+    const quote = platePrice([{ optionIds: [MOIN, TURKEY, DODO] }]);
+    expect(quote.lines[0]!.options.map((o) => o.name)).toEqual(['Turkey', 'Dodo', 'Moin-moin']);
+  });
+
+  it('the same dish on two lines with different picks: two lines, two prices', () => {
+    const quote = platePrice([
+      { optionIds: [CHICKEN] },
+      { optionIds: [GOAT, EGG], note: 'Less pepper' },
+    ]);
+
+    expect(quote.lines.map((l) => [l.unitPriceKobo, l.note])).toEqual([
+      [250000, null],
+      [350000, 'Less pepper'],
+    ]);
+    expect(quote).toMatchObject({ subtotalKobo: 600000, packCount: 2 });
+  });
+
+  it('options add no pack: two plates are two packs, whatever the sides', () => {
+    const quote = platePrice([{ optionIds: [TURKEY, DODO, MOIN, EGG] }, { optionIds: [CHICKEN] }]);
+    expect(quote.packCount).toBe(2);
+  });
+
+  it('a dish with no groups: no picks is fine, an empty list is the same', () => {
+    const none = price({ fulfilmentType: 'pickup', items: [{ menuItemId: SUYA, quantity: 1 }] });
+    const empty = price({
+      fulfilmentType: 'pickup',
+      items: [{ menuItemId: SUYA, quantity: 1, optionIds: [] }],
+    });
+    expect(empty).toEqual(none);
+  });
+
+  it('a missing required pick is OPTIONS_INVALID on that line, naming the group', () => {
+    const error = errorFrom(() =>
+      price(
+        {
+          fulfilmentType: 'pickup',
+          items: [
+            { menuItemId: SUYA, quantity: 1 },
+            { menuItemId: PLATE, quantity: 1, optionIds: [DODO] },
+          ],
+        },
+        { items: withPlate() },
+      ),
+    );
+    expect(error).toMatchObject({ code: 'OPTIONS_INVALID', field: 'items.1.optionIds' });
+    expect(error.message).toContain('Protein');
+  });
+
+  it('a line with no optionIds at all still needs the required pick', () => {
+    expect(plateError([]).code).toBe('OPTIONS_INVALID');
+    expect(errorFrom(() => platePrice([{}])).code).toBe('OPTIONS_INVALID');
+  });
+
+  it('more picks than a group allows is OPTIONS_INVALID; exactly the most is fine', () => {
+    expect(plateError([TURKEY, GOAT]).message).toContain('Protein');
+    expect(plateError([CHICKEN, DODO, MOIN, EGG, SLAW]).message).toContain('Sides');
+    expect(platePrice([{ optionIds: [CHICKEN, DODO, MOIN, EGG] }]).lines).toHaveLength(1);
+  });
+
+  it('a group with no limit takes any number; a group with min 0 takes none', () => {
+    const extras: PricingGroup = { ...sides, id: 'g-extras', label: 'Extras', max: null };
+    const quote = platePrice([{ optionIds: [DODO, MOIN, EGG, SLAW] }], [extras]);
+    expect(quote.lines[0]!.unitPriceKobo).toBe(250000 + 50000 + 100000 + 30000 + 40000);
+    expect(platePrice([{ optionIds: [] }], [extras]).lines[0]!.unitPriceKobo).toBe(250000);
+  });
+
+  it('an option from no group of this dish, or an unknown id, is OPTIONS_INVALID', () => {
+    expect(plateError([CHICKEN, PEPPER]).code).toBe('OPTIONS_INVALID');
+    // Sides exist, but this dish offers only Protein.
+    expect(plateError([CHICKEN, DODO], [protein]).code).toBe('OPTIONS_INVALID');
+  });
+
+  it('an option sold out today is ITEM_UNAVAILABLE on that line; yesterday’s is fine', () => {
+    const soldOut = (date: string): PricingGroup => ({
+      ...protein,
+      options: protein.options.map((o) => (o.id === TURKEY ? { ...o, soldOutOn: date } : o)),
+    });
+
+    const error = plateError([TURKEY], [soldOut(TODAY), sides]);
+    expect(error).toMatchObject({ code: 'ITEM_UNAVAILABLE', field: 'items.0.optionIds' });
+    expect(error.message).toContain('Turkey');
+    expect(
+      platePrice([{ optionIds: [TURKEY] }], [soldOut('2026-12-06'), sides]).lines,
+    ).toHaveLength(1);
+  });
+
+  it('a required group with every option sold out makes the dish unorderable', () => {
+    const allGone: PricingGroup = {
+      ...protein,
+      options: protein.options.map((o) => ({ ...o, soldOutOn: TODAY })),
+    };
+    expect(plateError([CHICKEN], [allGone, sides]).code).toBe('ITEM_UNAVAILABLE');
+  });
+
+  it('a total past the money limit through option prices is the usual bag-too-large error', () => {
+    const pricey: PricingGroup = {
+      ...protein,
+      options: [{ id: CHICKEN, name: 'Gold chicken', priceKobo: 9_000_000_000, soldOutOn: null }],
+    };
+    const error = errorFrom(() => platePrice([{ optionIds: [CHICKEN], quantity: 50 }], [pricey]));
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', field: 'items' });
+  });
+
+  it('keeps the trimmed note on its line; an empty one is null', () => {
+    const quote = platePrice([
+      { optionIds: [CHICKEN], note: '  Less pepper  ' },
+      { optionIds: [CHICKEN], note: '   ' },
+    ]);
+    expect(quote.lines.map((l) => l.note)).toEqual(['Less pepper', null]);
+  });
+});
+
+describe('priceCart: a plate that would cost nothing', () => {
+  it('refuses a ₦0 dish with only ₦0 picks as unavailable (orders need a price above ₦0)', () => {
+    const free = { ...plate([protein]), priceKobo: 0 };
+    const error = errorFrom(() =>
+      price(
+        {
+          fulfilmentType: 'pickup',
+          items: [{ menuItemId: PLATE, quantity: 1, optionIds: [CHICKEN] }],
+        },
+        { items: [...items, free] },
+      ),
+    );
+    expect(error).toMatchObject({ code: 'ITEM_UNAVAILABLE', field: 'items.0.menuItemId' });
+  });
+
+  it('prices a ₦0 dish once a pick costs something', () => {
+    const free = { ...plate([protein]), priceKobo: 0 };
+    const quote = price(
+      {
+        fulfilmentType: 'pickup',
+        items: [{ menuItemId: PLATE, quantity: 1, optionIds: [TURKEY] }],
+      },
+      { items: [...items, free] },
+    );
+    expect(quote.lines[0]!.unitPriceKobo).toBe(50000);
+  });
+});
+
+describe('cart lines (schema)', () => {
+  const line = (over: object) => ({ menuItemId: PLATE, quantity: 1, ...over });
+  const parse = (lines: object[]) => CartLinesSchema.safeParse(lines);
+
+  it('allows the same dish on several lines', () => {
+    expect(parse([line({ optionIds: [CHICKEN] }), line({ optionIds: [GOAT] })]).success).toBe(true);
+  });
+
+  it('refuses the same option twice in one line', () => {
+    expect(parse([line({ optionIds: [DODO, DODO] })]).success).toBe(false);
+  });
+
+  it('refuses more than 10 picks on a line, and ids that are not UUIDs', () => {
+    const eleven = Array.from({ length: 11 }, (_, i) => opt(100 + i));
+    expect(parse([line({ optionIds: eleven })]).success).toBe(false);
+    expect(parse([line({ optionIds: ['turkey'] })]).success).toBe(false);
+  });
+
+  it('refuses a note over 140 characters (after trimming)', () => {
+    expect(parse([line({ note: 'x'.repeat(141) })]).success).toBe(false);
+    expect(parse([line({ note: ` ${'x'.repeat(140)} ` })]).success).toBe(true);
+  });
+
+  it('treats null picks and a null note as none', () => {
+    const parsed = parse([line({ optionIds: null, note: null })]);
+    expect(parsed.success).toBe(true);
+    const quote = price(
+      { fulfilmentType: 'pickup', items: parsed.data! },
+      { items: withPlate([sides]) },
+    );
+    expect(quote.lines[0]).toMatchObject({ options: [], note: null, unitPriceKobo: 250000 });
+  });
+
+  it('still refuses more than 30 lines', () => {
+    expect(parse(Array.from({ length: 31 }, () => line({}))).success).toBe(false);
   });
 });
