@@ -341,7 +341,10 @@ export const AdminOptionGroupSchema = z
       .boolean()
       .openapi({ description: 'Archived groups are off every dish and not required.' }),
     options: z.array(AdminMenuOptionSchema).openapi({ description: 'Archived ones included.' }),
-    menuItemIds: z.array(z.uuid()).openapi({ description: 'The dishes that offer this group.' }),
+    menuItemIds: z.array(z.uuid()).openapi({
+      description:
+        'The dishes this group is attached to. An archived group keeps its dishes, but none of them shows or requires it until it is restored.',
+    }),
   })
   .openapi('AdminOptionGroup');
 export type AdminOptionGroup = z.infer<typeof AdminOptionGroupSchema>;

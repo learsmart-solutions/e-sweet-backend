@@ -553,7 +553,7 @@
           "menuItemIds": {
             "type": "array",
             "items": { "type": "string", "format": "uuid" },
-            "description": "The dishes that offer this group."
+            "description": "The dishes this group is attached to. An archived group keeps its dishes, but none of them shows or requires it until it is restored."
           }
         },
         "required": ["id", "slug", "label", "min", "max", "archived", "options", "menuItemIds"]

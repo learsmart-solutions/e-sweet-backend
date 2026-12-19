@@ -383,3 +383,58 @@ export const replaceItemGroups = async (
     .insert(menuItemOptionGroups)
     .values(groupIds.map((groupId, sortOrder) => ({ menuItemId, groupId, sortOrder })));
 };
+
+/** How many live (not archived) options each of these groups has; groups with none are missing. */
+export const countLiveOptions = async (
+  db: Executor,
+  groupIds: readonly string[],
+): Promise<Map<string, number>> => {
+  if (groupIds.length === 0) return new Map();
+  const rows = await db
+    .select({ groupId: menuOptions.groupId, n: sql<number>`count(*)::int` })
+    .from(menuOptions)
+    .where(and(inArray(menuOptions.groupId, [...groupIds]), isNull(menuOptions.archivedAt)))
+    .groupBy(menuOptions.groupId);
+  return new Map(rows.map((row) => [row.groupId, row.n]));
+};
+
+export const findOptionGroupBySlug = async (
+  db: Executor,
+  slug: string,
+): Promise<OptionGroupRow | undefined> =>
+  (await db.select().from(optionGroups).where(eq(optionGroups.slug, slug)).limit(1))[0];
+
+export const findMenuOptionBySlug = async (
+  db: Executor,
+  groupId: string,
+  slug: string,
+): Promise<MenuOptionRow | undefined> =>
+  (
+    await db
+      .select()
+      .from(menuOptions)
+      .where(and(eq(menuOptions.groupId, groupId), eq(menuOptions.slug, slug)))
+      .limit(1)
+  )[0];
+
+/** Whether another live option in the group has this name (trimmed, any case). */
+export const liveOptionNamed = async (
+  db: Executor,
+  groupId: string,
+  name: string,
+  exceptId?: string,
+): Promise<boolean> =>
+  (
+    await db
+      .select({ id: menuOptions.id })
+      .from(menuOptions)
+      .where(
+        and(
+          eq(menuOptions.groupId, groupId),
+          isNull(menuOptions.archivedAt),
+          sql`lower(btrim(${menuOptions.name})) = lower(btrim(${name}))`,
+          exceptId === undefined ? undefined : sql`${menuOptions.id} <> ${exceptId}`,
+        ),
+      )
+      .limit(1)
+  ).length === 1;

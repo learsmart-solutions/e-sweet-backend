@@ -496,3 +496,94 @@ describe('attaching groups to a dish', () => {
     expect((await conn.client.query('select 1 from menu_item_option_groups')).rowCount).toBe(0);
   });
 });
+
+describe('guards against a dish nobody can order', () => {
+  it('refuses to attach a required group that has fewer options than it requires', async () => {
+    const empty = await newGroup({ label: 'Protein', min: 1, max: 1 });
+
+    const res = await attach(ID.jollof, [empty.id]);
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({ code: 'CONFLICT', field: 'groupIds' });
+    expect((await publicItem(ID.jollof)).optionGroups).toEqual([]);
+
+    // Archived options don't count either; an optional group with none is fine.
+    const fish = await newOption(empty.id, { name: 'Fish', priceKobo: 0 });
+    await call('POST', `/admin/options/${fish.id}/archive`);
+    expect((await attach(ID.jollof, [empty.id])).status).toBe(409);
+    const sides = await newGroup({ label: 'Sides' });
+    expect((await attach(ID.jollof, [sides.id])).status).toBe(200);
+  });
+
+  it('refuses to raise a group’s min above the options it has, and changes nothing', async () => {
+    const { protein } = await proteinAndSides(); // Chicken and Turkey
+
+    const res = await call('PATCH', `/admin/option-groups/${protein.id}`, { min: 3, max: 3 });
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({ code: 'CONFLICT', field: 'min' });
+    const stored = await conn.client.query('select min_picks from option_groups where id = $1', [
+      protein.id,
+    ]);
+    expect(stored.rows[0]).toEqual({ min_picks: 1 });
+    // Up to the number of options is allowed.
+    expect(
+      (await call('PATCH', `/admin/option-groups/${protein.id}`, { min: 2, max: 2 })).status,
+    ).toBe(200);
+  });
+});
+
+describe('small admin rules', () => {
+  it('a PATCH that changes nothing records no audit row', async () => {
+    const { protein, turkey } = await proteinAndSides();
+    const mark = await auditMark();
+
+    expect((await call('PATCH', `/admin/options/${turkey.id}`, { priceKobo: 50000 })).status).toBe(
+      200,
+    );
+    expect(
+      (await call('PATCH', `/admin/option-groups/${protein.id}`, { label: 'Protein' })).status,
+    ).toBe(200);
+
+    const rows = await conn.client.query('select 1 from audit_log where id > $1', [mark]);
+    expect(rows.rowCount).toBe(0);
+  });
+
+  it('refuses renaming an option to a name another option in the group has', async () => {
+    const { turkey, sides } = await proteinAndSides();
+
+    const res = await call('PATCH', `/admin/options/${turkey.id}`, { name: ' chicken ' });
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toMatchObject({ code: 'CONFLICT', field: 'name' });
+    // The same name in another group is fine.
+    await newOption(sides.id, { name: 'Chicken', priceKobo: 0 });
+  });
+
+  it('re-adding an archived option’s name says to restore it', async () => {
+    const { protein, turkey } = await proteinAndSides();
+    await call('POST', `/admin/options/${turkey.id}/archive`);
+
+    const res = await call('POST', `/admin/option-groups/${protein.id}/options`, {
+      name: 'Turkey',
+      priceKobo: 60000,
+    });
+
+    expect(res.status).toBe(409);
+    const error = (await res.json()) as { error: { field: string; message: string } };
+    expect(error.error.field).toBe('name');
+    expect(error.error.message).toMatch(/archived.*restore/i);
+  });
+
+  it('re-adding an archived group’s label says to restore it', async () => {
+    const { sides } = await proteinAndSides();
+    await call('POST', `/admin/option-groups/${sides.id}/archive`);
+
+    const res = await call('POST', '/admin/option-groups', { label: 'Sides' });
+
+    expect(res.status).toBe(409);
+    const error = (await res.json()) as { error: { field: string; message: string } };
+    expect(error.error.field).toBe('label');
+    expect(error.error.message).toMatch(/archived.*restore/i);
+  });
+});
