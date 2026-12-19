@@ -40,7 +40,8 @@ What they agree on: groups with min and max, attached to dishes, and the name an
   - every picked option belongs to a group attached to that dish;
   - each group's count is between its min and max;
   - no picked option is archived or sold out today.
-  - A missing protein or too many sides gets a new code, `OPTIONS_INVALID` (422, field `items.<i>.optionIds`, with a message naming the group). A sold-out option gets `ITEM_UNAVAILABLE`, as a dish does. On the menu, a dish whose required group has fewer options left today than its `min` shows `soldOutToday: true`, so customers can't add what checkout would refuse.
+  - A missing protein or too many sides gets a new code, `OPTIONS_INVALID` (422, field `items.<i>.optionIds`, with a message naming the group). A sold-out option gets `ITEM_UNAVAILABLE`, as a dish does. On the menu, a dish whose required group has no option left today shows `soldOutToday: true`, so customers can't add what checkout would refuse. Since picks can repeat, one option fills any `min` (2× Chicken for a min of 2).
+- **Guards in the admin** (so the owner can't make a dish nobody can order): attaching a required group with no live option, making such a group required, restoring it onto a dish, and archiving the last live option of a required group that is live and on a dish are each refused with `CONFLICT` (409). Archiving locks the group, so two admins archiving its last two options are taken one at a time. `min` is at most 10, the picks one line can carry.
 - Line price: `unitPriceKobo = dish price + sum(option prices)`, and the line total is that times quantity, all through `shared/money.ts`. The quote line also returns `basePriceKobo` and `options: [{ id, groupLabel, name, priceKobo }]`, so the bag can show the server's price for each plate.
 - **Packs (assumed, to confirm with Heritage):** options go in the dish's pack, so they add no pack fee. Dishes' packs work as today.
 
