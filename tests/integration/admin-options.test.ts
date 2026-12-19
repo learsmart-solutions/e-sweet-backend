@@ -498,7 +498,7 @@ describe('attaching groups to a dish', () => {
 });
 
 describe('guards against a dish nobody can order', () => {
-  it('refuses to attach a required group that has fewer options than it requires', async () => {
+  it('refuses to attach a required group with no options', async () => {
     const empty = await newGroup({ label: 'Protein', min: 1, max: 1 });
 
     const res = await attach(ID.jollof, [empty.id]);
@@ -515,21 +515,112 @@ describe('guards against a dish nobody can order', () => {
     expect((await attach(ID.jollof, [sides.id])).status).toBe(200);
   });
 
-  it('refuses to raise a group’s min above the options it has, and changes nothing', async () => {
-    const { protein } = await proteinAndSides(); // Chicken and Turkey
+  it('a group needing 2 picks with one option can be attached: the dish is on sale, 2× fills it', async () => {
+    const two = await newGroup({ label: 'Protein', min: 2, max: 2 });
+    const chicken = await newOption(two.id, { name: 'Chicken', priceKobo: 0 });
 
-    const res = await call('PATCH', `/admin/option-groups/${protein.id}`, { min: 3, max: 3 });
+    expect((await attach(ID.jollof, [two.id])).status).toBe(200);
+
+    const menu = (await (await client.call('GET', '/menu')).json()) as {
+      categories: { items: { id: string; soldOutToday: boolean }[] }[];
+    };
+    const jollof = menu.categories.flatMap((c) => c.items).find((i) => i.id === ID.jollof)!;
+    expect(jollof.soldOutToday).toBe(false);
+    expect((await quoteJollof([chicken.id, chicken.id])).lines[0]!.options).toHaveLength(2);
+  });
+
+  it('refuses to make a group with no options required, and changes nothing', async () => {
+    const empty = await newGroup({ label: 'Protein' });
+
+    const res = await call('PATCH', `/admin/option-groups/${empty.id}`, { min: 1 });
 
     expect(res.status).toBe(409);
     expect(await errorOf(res)).toMatchObject({ code: 'CONFLICT', field: 'min' });
     const stored = await conn.client.query('select min_picks from option_groups where id = $1', [
-      protein.id,
+      empty.id,
     ]);
-    expect(stored.rows[0]).toEqual({ min_picks: 1 });
-    // Up to the number of options is allowed.
-    expect(
-      (await call('PATCH', `/admin/option-groups/${protein.id}`, { min: 2, max: 2 })).status,
-    ).toBe(200);
+    expect(stored.rows[0]).toEqual({ min_picks: 0 });
+  });
+
+  it('allows a min above the number of options, since picks can repeat', async () => {
+    const { protein } = await proteinAndSides(); // Chicken and Turkey
+
+    const res = await call('PATCH', `/admin/option-groups/${protein.id}`, { min: 3, max: 3 });
+
+    expect(res.status).toBe(200);
+  });
+
+  it('refuses a min above 10, the most picks one plate can carry', async () => {
+    expect((await call('POST', '/admin/option-groups', { label: 'Lots', min: 11 })).status).toBe(
+      422,
+    );
+    const { protein } = await proteinAndSides();
+    const res = await call('PATCH', `/admin/option-groups/${protein.id}`, { min: 11, max: 11 });
+    expect(res.status).toBe(422);
+  });
+
+  it('refuses to archive the last option of a required group on a dish, and changes nothing', async () => {
+    const { protein, chicken, turkey } = await proteinAndSides();
+    await attach(ID.jollof, [protein.id]);
+    expect((await call('POST', `/admin/options/${turkey.id}/archive`)).status).toBe(200);
+    const mark = await auditMark();
+
+    const res = await call('POST', `/admin/options/${chicken.id}/archive`);
+
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('CONFLICT');
+    const names = (await publicItem(ID.jollof)).optionGroups[0]!.options.map((o) => o.name);
+    expect(names).toEqual(['Chicken']);
+    const audits = await conn.client.query('select 1 from audit_log where id > $1', [mark]);
+    expect(audits.rowCount).toBe(0);
+  });
+
+  it('allows archiving the last option when no dish needs it', async () => {
+    // A required group on no dish.
+    const { protein, chicken, turkey, sides, dodo } = await proteinAndSides();
+    await call('POST', `/admin/options/${turkey.id}/archive`);
+    expect((await call('POST', `/admin/options/${chicken.id}/archive`)).status).toBe(200);
+
+    // An optional group on a dish.
+    await attach(ID.jollof, [sides.id]);
+    expect((await call('POST', `/admin/options/${dodo.id}/archive`)).status).toBe(200);
+
+    // A required group that is itself archived.
+    await call('POST', `/admin/options/${chicken.id}/restore`);
+    await attach(ID.jollof, [protein.id]);
+    await call('POST', `/admin/option-groups/${protein.id}/archive`);
+    expect((await call('POST', `/admin/options/${chicken.id}/archive`)).status).toBe(200);
+  });
+
+  it('two admins archiving the last two options at once: one is refused', async () => {
+    const { protein, chicken, turkey } = await proteinAndSides();
+    await attach(ID.jollof, [protein.id]);
+
+    const answers = await Promise.all([
+      call('POST', `/admin/options/${chicken.id}/archive`),
+      call('POST', `/admin/options/${turkey.id}/archive`),
+    ]);
+
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await publicItem(ID.jollof)).optionGroups[0]!.options).toHaveLength(1);
+  });
+
+  it('refuses to restore a required group with no options onto its dishes', async () => {
+    const { protein, chicken, turkey } = await proteinAndSides();
+    await attach(ID.jollof, [protein.id]);
+    await call('POST', `/admin/option-groups/${protein.id}/archive`);
+    await call('POST', `/admin/options/${chicken.id}/archive`);
+    await call('POST', `/admin/options/${turkey.id}/archive`);
+
+    const res = await call('POST', `/admin/option-groups/${protein.id}/restore`);
+
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('CONFLICT');
+    expect((await publicItem(ID.jollof)).optionGroups).toEqual([]);
+
+    await call('POST', `/admin/options/${chicken.id}/restore`);
+    expect((await call('POST', `/admin/option-groups/${protein.id}/restore`)).status).toBe(200);
+    expect((await publicItem(ID.jollof)).optionGroups.map((g) => g.slug)).toEqual(['protein']);
   });
 });
 

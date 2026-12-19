@@ -241,12 +241,12 @@ export type AdminMenu = z.infer<typeof AdminMenuSchema>;
 
 // ---- Admin: plate options ----
 
-const MinPicks = z
-  .number()
-  .int()
-  .min(0)
-  .max(20)
-  .openapi({ description: 'Picks required: 0 means optional. Protein is 1.' });
+// A plate line carries at most 10 picks (checkout's CartLineSchema), so a min above 10 could never
+// be met.
+const MinPicks = z.number().int().min(0).max(10).openapi({
+  description:
+    'Picks required: 0 means optional. Protein is 1. At most 10, the picks one plate can carry.',
+});
 const MaxPicks = z
   .number()
   .int()

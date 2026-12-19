@@ -384,6 +384,16 @@ export const replaceItemGroups = async (
     .values(groupIds.map((groupId, sortOrder) => ({ menuItemId, groupId, sortOrder })));
 };
 
+/** Whether any dish offers this group (an archived dish too: it can be restored). */
+export const groupIsOnADish = async (db: Executor, groupId: string): Promise<boolean> =>
+  (
+    await db
+      .select({ groupId: menuItemOptionGroups.groupId })
+      .from(menuItemOptionGroups)
+      .where(eq(menuItemOptionGroups.groupId, groupId))
+      .limit(1)
+  ).length > 0;
+
 /** How many live (not archived) options each of these groups has; groups with none are missing. */
 export const countLiveOptions = async (
   db: Executor,
