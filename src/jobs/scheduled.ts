@@ -10,7 +10,7 @@ import {
   type NotificationSender,
 } from '../modules/notifications';
 import { cleanUpIdempotencyKeys } from '../modules/orders';
-import { queueOwnerDailyReport } from '../modules/reporting';
+import { queueMissedOwnerReport, queueOwnerDailyReport } from '../modules/reporting';
 import {
   expireUnpaidOrders,
   retryWebhookEvents,
@@ -82,6 +82,11 @@ const JOBS: Record<string, readonly Job[]> = {
     // Retry first: a stored, paid event must pay its order before the sweeper considers expiring it.
     { name: 'retry_webhook_events', run: (db, deps) => retryWebhookEvents(db, deps.paystack()) },
     { name: 'expire_unpaid_orders', run: (db, deps) => expireUnpaidOrders(db, deps.paystack()) },
+    // Backup for the daily run above, which Cloudflare doesn't retry if it fails.
+    {
+      name: 'queue_missed_owner_report',
+      run: (db) => queueMissedOwnerReport(db, systemClock),
+    },
   ],
   [NOTIFICATIONS_CRON]: [
     {

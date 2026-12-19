@@ -13,6 +13,33 @@ export const DeliveryAddressSchema = z
   })
   .openapi('DeliveryAddress');
 
+/** The one state we deliver in. */
+export const DELIVERY_STATE = 'Ogun';
+
+/**
+ * A delivery state as sent by a client: trimmed, any case, and only Ogun (stored as "Ogun").
+ * Optional where it is used: the app doesn't ask for a state.
+ */
+export const DeliveryStateInput = z
+  .string()
+  .trim()
+  .refine((value) => value.toLowerCase() === DELIVERY_STATE.toLowerCase(), {
+    message: `We only deliver in ${DELIVERY_STATE}.`,
+  })
+  .transform(() => DELIVERY_STATE)
+  .openapi({
+    description: `Only ${DELIVERY_STATE}, in any case; left out, it is ${DELIVERY_STATE}.`,
+  });
+
+/**
+ * The address POST /orders takes: state defaults to Ogun and nothing else is accepted, and
+ * directions may be null, so a saved address (GET /me/addresses) can be sent as it is.
+ */
+export const OrderAddressBody = DeliveryAddressSchema.extend({
+  state: DeliveryStateInput.default(DELIVERY_STATE),
+  directions: z.string().trim().max(300).nullish(),
+}).openapi('OrderAddress');
+
 /**
  * A new web order. ASAP only (no scheduled time at launch). The address is required for delivery
  * and refused for pickup. The phone defaults to the profile's. Prices and totals are never read
@@ -22,7 +49,7 @@ export const CreateOrderBody = z
   .object({
     fulfilmentType: FulfilmentTypeSchema,
     items: CartLinesSchema,
-    address: DeliveryAddressSchema.optional(),
+    address: OrderAddressBody.optional(),
     phone: z.string().max(20).optional().openapi({
       description: 'Nigerian number for this order; defaults to the profile phone.',
     }),

@@ -33,8 +33,8 @@ export const ID = {
 
 export const ADDRESS = {
   street: '1 Allen Avenue',
-  area: 'Ikeja',
-  state: 'Lagos',
+  area: 'Sango Otta',
+  state: 'Ogun',
   directions: 'Blue gate',
 };
 

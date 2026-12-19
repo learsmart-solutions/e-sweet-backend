@@ -30,7 +30,9 @@ export {
 export {
   CancelOrderBody,
   CreateCounterOrderBody,
+  DELIVERY_STATE,
   DeliveryAddressSchema,
+  DeliveryStateInput,
   OrderCodeParam,
   OrderSchema,
   OrderStatusSchema,

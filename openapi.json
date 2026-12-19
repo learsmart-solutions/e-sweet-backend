@@ -60,6 +60,8 @@
                   "REFERRAL_CODE_LOCKED",
                   "PROFILE_INCOMPLETE",
                   "INVITE_INVALID",
+                  "ADDRESS_LIMIT_REACHED",
+                  "ADDRESS_LABEL_TAKEN",
                   "STORE_CLOSED",
                   "ITEM_UNAVAILABLE",
                   "OPTIONS_INVALID",
@@ -1056,6 +1058,108 @@
         },
         "additionalProperties": false
       },
+      "AddressList": {
+        "type": "object",
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Address" }
+          }
+        },
+        "required": ["addresses"],
+        "description": "The default first, then the newest."
+      },
+      "Address": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "label": { "type": "string" },
+          "street": { "type": "string" },
+          "area": { "type": "string" },
+          "state": { "type": "string" },
+          "directions": { "type": ["string", "null"] },
+          "isDefault": { "type": "boolean" },
+          "createdAt": { "type": "string", "description": "UTC, ISO 8601." },
+          "updatedAt": { "type": "string", "description": "UTC, ISO 8601." }
+        },
+        "required": [
+          "id",
+          "label",
+          "street",
+          "area",
+          "state",
+          "directions",
+          "isDefault",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "NewAddress": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30,
+            "description": "A name for it, e.g. Home or Work. Unique per customer, whatever the case."
+          },
+          "street": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "area": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "e.g. Sango Otta."
+          },
+          "state": {
+            "type": "string",
+            "default": "Ogun",
+            "description": "Only Ogun, in any case; left out, it is Ogun."
+          },
+          "directions": {
+            "type": ["string", "null"],
+            "maxLength": 300,
+            "description": "Landmarks or how to find it. Empty or null clears it."
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "Make this the default. The first address is always the default."
+          }
+        },
+        "required": ["label", "street", "area"],
+        "additionalProperties": false
+      },
+      "AddressPatch": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30,
+            "description": "A name for it, e.g. Home or Work. Unique per customer, whatever the case."
+          },
+          "street": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "area": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "e.g. Sango Otta."
+          },
+          "state": {
+            "type": "string",
+            "description": "Only Ogun, in any case; left out, it is Ogun."
+          },
+          "directions": {
+            "type": ["string", "null"],
+            "maxLength": 300,
+            "description": "Landmarks or how to find it. Empty or null clears it."
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "true makes it the default. false is refused on the default (pick another default instead), so there is always exactly one."
+          }
+        },
+        "additionalProperties": false
+      },
       "Quote": {
         "type": "object",
         "properties": {
@@ -1150,7 +1254,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -1334,7 +1438,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -1347,7 +1451,7 @@
             "minItems": 1,
             "maxItems": 30
           },
-          "address": { "$ref": "#/components/schemas/DeliveryAddress" },
+          "address": { "$ref": "#/components/schemas/OrderAddress" },
           "phone": {
             "type": "string",
             "maxLength": 20,
@@ -1356,6 +1460,22 @@
           "kitchenNote": { "type": "string", "maxLength": 300 }
         },
         "required": ["fulfilmentType", "items"]
+      },
+      "OrderAddress": {
+        "allOf": [
+          { "$ref": "#/components/schemas/DeliveryAddress" },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "default": "Ogun",
+                "description": "Only Ogun, in any case; left out, it is Ogun."
+              },
+              "directions": { "type": ["string", "null"], "maxLength": 300 }
+            }
+          }
+        ]
       },
       "OrderList": {
         "type": "object",
@@ -1411,7 +1531,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -4220,6 +4340,209 @@
           },
           "422": {
             "description": "VALIDATION_ERROR, INVALID_PHONE or REFERRAL_CODE_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/addresses": {
+      "get": {
+        "tags": ["Saved addresses"],
+        "summary": "The customer's saved addresses, the default first",
+        "security": [{ "customerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Saved addresses (possibly none).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AddressList" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Saved addresses"],
+        "summary": "Save a delivery address",
+        "description": "The first address is always the default, and there is always exactly one. isDefault true makes a later one the default instead. state may be left out (Ogun, the only state we deliver in). Labels are unique per customer, whatever the case. At most 10.",
+        "security": [{ "customerSession": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewAddress" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Address" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "ADDRESS_LIMIT_REACHED (10 saved already) or ADDRESS_LABEL_TAKEN (field label).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, e.g. a state other than Ogun.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/addresses/{id}": {
+      "patch": {
+        "tags": ["Saved addresses"],
+        "summary": "Change a saved address, or make it the default",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddressPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated address.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Address" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "PROFILE_INCOMPLETE (names and phone first), or FORBIDDEN (not sent from one of our origins).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such address on this account (also another customer's).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "ADDRESS_LABEL_TAKEN: another of their addresses has this label.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, e.g. isDefault false on the default (pick another default instead).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Saved addresses"],
+        "summary": "Delete a saved address",
+        "description": "Deleting the default makes the newest remaining address the default.",
+        "security": [{ "customerSession": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": { "description": "Deleted." },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not sent from one of our origins.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such address on this account (also another customer's).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the id is not a UUID.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

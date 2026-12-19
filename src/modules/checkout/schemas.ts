@@ -10,12 +10,12 @@ export const CartLineSchema = z.object({
   optionIds: z
     .array(z.uuid())
     .max(10)
-    .refine((ids) => new Set(ids).size === ids.length, 'Each choice may be picked once.')
     .nullish()
     .openapi({
       description:
         "Picked options (from the dish's optionGroups), checked against each group's min and max. " +
-        'Left out, null or [] all mean no picks.',
+        'An id sent twice is two portions of it (2× Chicken): each portion is charged and counts ' +
+        "toward its group's max. Left out, null or [] all mean no picks.",
     }),
   note: z.string().trim().max(140).nullish().openapi({
     description:

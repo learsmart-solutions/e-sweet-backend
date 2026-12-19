@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src';
 import { customerEmailOf } from '../../src/modules/identity';
-import { sendDueNotifications, type OutgoingEmail } from '../../src/modules/notifications';
+import {
+  MAX_ALERT_ATTEMPTS,
+  MAX_SEND_ATTEMPTS,
+  sendDueNotifications,
+  type OutgoingEmail,
+} from '../../src/modules/notifications';
 import { transition, type OrderStatus } from '../../src/modules/orders';
 import { succeededPaymentOf } from '../../src/modules/payments';
-import { queueOwnerDailyReport } from '../../src/modules/reporting';
+import { queueMissedOwnerReport, queueOwnerDailyReport } from '../../src/modules/reporting';
 import { fixedClock } from '../../src/shared/time';
 import { withTx } from '../../src/shared/tx';
 import {
@@ -386,11 +391,16 @@ describe("the owner's daily email (daily job)", () => {
   const DAILY_RUN = fixedClock(new Date('2026-12-08T02:30:00Z'));
   const OWNERS = ['owner@esweet.test', 'partner@esweet.test'];
 
-  const sendAll = async () => {
+  const sendAll = async (failing = false) => {
     const sent: OutgoingEmail[] = [];
     await sendDueNotifications(
       conn.db,
-      { sendEmail: async (email) => void sent.push(email) },
+      {
+        sendEmail: async (email) => {
+          if (failing) throw new Error('Resend is down');
+          sent.push(email);
+        },
+      },
       {
         customerEmail: customerEmailOf,
         alertEmail: 'support@esweet.test',
@@ -430,6 +440,80 @@ describe("the owner's daily email (daily job)", () => {
 
     expect(await queueOwnerDailyReport(conn.db, DAILY_RUN)).toBe(0);
     expect(await sendAll()).toEqual([]);
+  });
+
+  const reportRows = async () =>
+    (
+      await conn.client.query<{ dedupe_key: string; status: string; attempts: number }>(
+        `select dedupe_key, status, attempts from notification_outbox
+          where kind = 'owner_daily_report' order by dedupe_key`,
+      )
+    ).rows;
+  const makeDue = () =>
+    conn.client.query(
+      `update notification_outbox set next_attempt_at = now() - interval '1 second'`,
+    );
+
+  it('keeps retrying the report through a long Resend outage, like a payment alert, then logs an error', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await queueOwnerDailyReport(conn.db, DAILY_RUN);
+      for (let attempt = 1; attempt <= MAX_SEND_ATTEMPTS; attempt++) {
+        await makeDue();
+        await sendAll(true);
+      }
+      // Past a customer email's limit: still waiting to be sent.
+      expect(await reportRows()).toMatchObject([{ status: 'pending' }]);
+      expect(errors).not.toHaveBeenCalled();
+
+      for (let attempt = MAX_SEND_ATTEMPTS + 1; attempt <= MAX_ALERT_ATTEMPTS; attempt++) {
+        await makeDue();
+        await sendAll(true);
+      }
+      expect(await reportRows()).toMatchObject([
+        { status: 'failed', attempts: MAX_ALERT_ATTEMPTS },
+      ]);
+      const logged = errors.mock.calls.map((call) => JSON.parse(String(call[0])));
+      expect(logged).toEqual([expect.objectContaining({ event: 'notification_failed' })]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  describe('when the 02:30 UTC run was missed (the 5-minute job catches up)', () => {
+    const at = (iso: string) => fixedClock(new Date(iso));
+
+    it('queues nothing before 03:30 in Lagos: the daily run has not been due yet', async () => {
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-08T02:29:00Z'))).toBe(0);
+      expect(await reportRows()).toEqual([]);
+    });
+
+    it("queues yesterday's report once it is past 03:30 in Lagos and none was queued", async () => {
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-08T02:35:00Z'))).toBe(1);
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-08T02:40:00Z'))).toBe(0);
+      expect(await reportRows()).toMatchObject([{ dedupe_key: 'daily_report:2026-12-07' }]);
+      expect(await sendAll()).toHaveLength(1);
+    });
+
+    it('does nothing once the daily run has queued it, even after it was sent', async () => {
+      await queueOwnerDailyReport(conn.db, DAILY_RUN);
+      expect(await sendAll()).toHaveLength(1);
+
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-08T22:55:00Z'))).toBe(0);
+      expect(await sendAll()).toEqual([]);
+    });
+
+    it('catches up late in the day, and the next morning moves on to the next report', async () => {
+      // 23:55 Lagos on 8 Dec: still the report for 7 Dec.
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-08T22:55:00Z'))).toBe(1);
+      // 01:00 Lagos on 9 Dec: before 03:30, so not the report for 8 Dec yet.
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-09T00:00:00Z'))).toBe(0);
+      expect(await queueMissedOwnerReport(conn.db, at('2026-12-09T02:35:00Z'))).toBe(1);
+      expect((await reportRows()).map((r) => r.dedupe_key)).toEqual([
+        'daily_report:2026-12-07',
+        'daily_report:2026-12-08',
+      ]);
+    });
   });
 
   it('still sends on a day with no orders', async () => {

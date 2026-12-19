@@ -440,6 +440,36 @@ describe('priceCart: a plate that would cost nothing', () => {
     expect(error).toMatchObject({ code: 'ITEM_UNAVAILABLE', field: 'items.0.menuItemId' });
   });
 
+  it('a repeated pick is another portion: charged again and listed next to the first', () => {
+    const quote = platePrice([{ optionIds: [DODO, CHICKEN, DODO], quantity: 2 }]);
+    expect(quote.lines[0]!.options.map((o) => o.name)).toEqual(['Chicken', 'Dodo', 'Dodo']);
+    expect(quote.lines[0]).toMatchObject({ unitPriceKobo: 350000, lineTotalKobo: 700000 });
+  });
+
+  it("counts every portion toward the group's max", () => {
+    expect(plateError([CHICKEN, CHICKEN])).toMatchObject({
+      code: 'OPTIONS_INVALID',
+      field: 'items.0.optionIds',
+    });
+    expect(plateError([CHICKEN, DODO, DODO, MOIN, EGG])).toMatchObject({ code: 'OPTIONS_INVALID' });
+
+    const proteins = { ...protein, max: 3 };
+    const quote = platePrice([{ optionIds: [TURKEY, CHICKEN, TURKEY] }], [proteins, sides]);
+    expect(quote.lines[0]!.options.map((o) => o.name)).toEqual(['Chicken', 'Turkey', 'Turkey']);
+    expect(quote.lines[0]!.unitPriceKobo).toBe(350000);
+  });
+
+  it('a sold-out option is refused however many portions are picked', () => {
+    const soldOutDodo = {
+      ...sides,
+      options: sides.options.map((o) => (o.id === DODO ? { ...o, soldOutOn: TODAY } : o)),
+    };
+    expect(plateError([CHICKEN, DODO, DODO], [protein, soldOutDodo])).toMatchObject({
+      code: 'ITEM_UNAVAILABLE',
+      field: 'items.0.optionIds',
+    });
+  });
+
   it('prices a ₦0 dish once a pick costs something', () => {
     const free = { ...plate([protein]), priceKobo: 0 };
     const quote = price(
@@ -461,8 +491,8 @@ describe('cart lines (schema)', () => {
     expect(parse([line({ optionIds: [CHICKEN] }), line({ optionIds: [GOAT] })]).success).toBe(true);
   });
 
-  it('refuses the same option twice in one line', () => {
-    expect(parse([line({ optionIds: [DODO, DODO] })]).success).toBe(false);
+  it('allows the same option twice in one line (two portions)', () => {
+    expect(parse([line({ optionIds: [DODO, DODO] })]).success).toBe(true);
   });
 
   it('refuses more than 10 picks on a line, and ids that are not UUIDs', () => {

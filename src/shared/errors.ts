@@ -36,6 +36,9 @@ export const ERROR_STATUS = {
   PROFILE_INCOMPLETE: 403,
   // Staff
   INVITE_INVALID: 400,
+  // Saved addresses
+  ADDRESS_LIMIT_REACHED: 409,
+  ADDRESS_LABEL_TAKEN: 409,
   // Checkout
   STORE_CLOSED: 409,
   ITEM_UNAVAILABLE: 409,
@@ -81,6 +84,8 @@ const DEFAULT_MESSAGE: Record<ErrorCode, string> = {
   REFERRAL_CODE_LOCKED: 'A referral code is already set.',
   PROFILE_INCOMPLETE: 'Complete your profile to continue.',
   INVITE_INVALID: 'This invite link is not valid or has expired. Ask for a new one.',
+  ADDRESS_LIMIT_REACHED: 'You can save up to 10 addresses. Delete one to add another.',
+  ADDRESS_LABEL_TAKEN: 'You already have an address with this name. Choose another name.',
   STORE_CLOSED: 'We are not taking orders right now.',
   ITEM_UNAVAILABLE: 'An item in your bag is not available right now.',
   OPTIONS_INVALID: 'Check the choices for this dish.',

@@ -1,8 +1,14 @@
-import { countUnsentAlerts, queueOwnerReport } from '../notifications';
+import { countUnsentAlerts, ownerReportQueued, queueOwnerReport } from '../notifications';
 import { getStore } from '../settings';
 import { AppError } from '../../shared/errors';
 import { formatNaira, kobo } from '../../shared/money';
-import { fixedClock, lagosDate, lagosDayRangeUtc, type Clock } from '../../shared/time';
+import {
+  fixedClock,
+  lagosDate,
+  lagosDayRangeUtc,
+  lagosWeekdayAndMinutes,
+  type Clock,
+} from '../../shared/time';
 import type { Executor } from '../../shared/tx';
 import { paidOrderGroups, type PaidOrderGroup } from './repo';
 import type { DailyReport } from './schemas';
@@ -161,4 +167,21 @@ export const queueOwnerDailyReport = async (db: Executor, clock: Clock): Promise
   const store = await getStore(db, fixedClock(new Date(`${date}T11:00:00Z`)));
   const { subject, text } = formatOwnerReport(report, { closed: store.todayHours === null });
   return (await queueOwnerReport(db, { date, subject, text })) ? 1 : 0;
+};
+
+/** 03:30 in Lagos, when the daily job (02:30 UTC) queues yesterday's report. */
+const DAILY_RUN_MINUTES = 3 * 60 + 30;
+
+/**
+ * Backup for the daily job, run every 5 minutes: Cloudflare doesn't retry a failed cron run, so
+ * once it is past 03:30 in Lagos, yesterday's report is queued if it never was. Cheap when it was
+ * (one lookup); the report's dedupe key makes a race with the daily job harmless. Returns 1 when
+ * it queued the report.
+ */
+export const queueMissedOwnerReport = async (db: Executor, clock: Clock): Promise<number> => {
+  const now = clock.now();
+  if (lagosWeekdayAndMinutes(now).minutes < DAILY_RUN_MINUTES) return 0;
+  const yesterday = lagosDate(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+  if (await ownerReportQueued(db, yesterday)) return 0;
+  return queueOwnerDailyReport(db, clock);
 };
