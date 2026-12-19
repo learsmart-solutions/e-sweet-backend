@@ -1254,7 +1254,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -1438,7 +1438,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -1531,7 +1531,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. Left out, null or [] all mean no picks."
+                  "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
                 "note": {
                   "type": ["string", "null"],

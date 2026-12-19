@@ -65,7 +65,8 @@ const closedMessage = (store: PricingStore) =>
  *
  * Plate options: a line's picks must come from its dish's groups and keep each group's min and
  * max (OPTIONS_INVALID, field items.<i>.optionIds); a pick sold out today is ITEM_UNAVAILABLE on
- * the same field. One plate costs the dish plus its picks.
+ * the same field. An option picked twice is two portions: both count toward the group's max and
+ * both are charged. One plate costs the dish plus its picks.
  */
 export const priceCart = (
   input: QuoteInput,
@@ -163,7 +164,8 @@ const groupRule = (group: PricingGroup): string => {
 
 /**
  * The line's picks, checked against its dish's groups and returned in the menu's order (groups as
- * the dish lists them, then options as the group does), with each pick's label, name and price.
+ * the dish lists them, then options as the group does), with each pick's label, name and price. A
+ * repeated pick is a further portion: it comes back once per portion, next to the first.
  */
 const pickedOptions = (
   item: PricingItem,
@@ -175,10 +177,13 @@ const pickedOptions = (
   if (optionIds.some((id) => !offered.has(id))) {
     throw optionsError(index, `One of the choices can't be added to ${item.name}. Pick again.`);
   }
-  const picked = new Set(optionIds);
+  const portions = new Map<string, number>();
+  for (const id of optionIds) portions.set(id, (portions.get(id) ?? 0) + 1);
   const options: Quote['lines'][number]['options'] = [];
   for (const group of item.optionGroups) {
-    const inGroup = group.options.filter((o) => picked.has(o.id));
+    const inGroup = group.options.flatMap((o) =>
+      Array.from({ length: portions.get(o.id) ?? 0 }, () => o),
+    );
     const soldOut = inGroup.find((o) => o.soldOutOn === today);
     if (soldOut) {
       throw new AppError('ITEM_UNAVAILABLE', {

@@ -34,7 +34,7 @@ What they agree on: groups with min and max, attached to dishes, and the name an
 - `GET /menu`: each item gets `optionGroups: [{ id, slug, label, min, max, options: [{ id, name, priceKobo, available }] }]`, empty when it has none. Prices are in **kobo**, like every other price in the API (the request said naira). The site already divides `priceKobo`.
 
 **Bag and pricing** (checkout):
-- A cart line becomes `{ menuItemId, quantity, optionIds?: uuid[] (≤ 10, no repeats), note?: string (≤ 140, trimmed) }`. Both may also be null, which means none.
+- A cart line becomes `{ menuItemId, quantity, optionIds?: uuid[] (≤ 10; an id sent twice is two portions, each charged and counted toward its group's max), note?: string (≤ 140, trimmed) }`. Both may also be null, which means none.
 - The "each dish once" rule goes: the same dish may be on several lines (one plate each, or quantity > 1 for identical plates). The bag stays at most 30 lines.
 - `priceCart` stays pure and checks each line:
   - every picked option belongs to a group attached to that dish;
@@ -70,7 +70,7 @@ Unit (`priceCart`, pure):
 5. Max null (no limit) accepts many. Min 0 accepts none.
 6. An option from a group not attached to this dish, or an unknown id → `OPTIONS_INVALID`.
 7. A sold-out-today option → `ITEM_UNAVAILABLE`. Sold out yesterday → fine. Archived → refused.
-8. The same option twice in one line → 422 (schema).
+8. The same option twice in one line is two portions: both are charged and count toward the group's max (changed from 422 so the counter can sell 2× Chicken).
 9. Options add no pack: two plates = two packs, whatever the sides.
 10. A total above MAX_KOBO through option prices → the existing "bag too large" error.
 
