@@ -166,6 +166,34 @@ describe('POST /api/counter/orders', () => {
     expect(event).toEqual({ actor_kind: 'staff', actor_id: staffId.attendant });
   });
 
+  it('charges no pack for a line with its own, and an extra portion on the plate it is served on', async () => {
+    const order = await entered({
+      items: [
+        {
+          menuItemId: ID.jollof,
+          quantity: 1,
+          ownPack: true,
+          extraPortionIds: [ID.suya],
+          note: 'Own pack',
+        },
+        { menuItemId: ID.jollof, quantity: 1 },
+      ],
+    });
+    // (250000 + 300000) + 250000, and one pack for the second line only.
+    expect(order).toMatchObject({
+      packCount: 1,
+      totalKobo: 800000 + 40000,
+      items: [
+        {
+          unitPriceKobo: 550000,
+          note: 'Own pack',
+          options: [{ id: ID.suya, groupLabel: 'Extra portion', name: 'Suya', priceKobo: 300000 }],
+        },
+        { unitPriceKobo: 250000, options: [] },
+      ],
+    });
+  });
+
   it('keeps a name and phone when given, the phone in +234 form, and refuses a bad phone', async () => {
     const named = await entered({ ...pickupBody, customerName: 'Tunde', phone: '08031234567' });
     expect(named).toMatchObject({ customerName: 'Tunde', phone: '+2348031234567' });

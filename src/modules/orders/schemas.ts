@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi';
-import { CartLinesSchema, FulfilmentTypeSchema } from '../checkout';
+import { CartLinesSchema, CounterLinesSchema, FulfilmentTypeSchema } from '../checkout';
 import { ORDER_STATUSES } from './tables';
 
 export const OrderStatusSchema = z.enum(ORDER_STATUSES).openapi('OrderStatus');
@@ -86,9 +86,11 @@ export const OrderItemSchema = z.object({
   options: z
     .array(
       z.object({
-        id: z
-          .uuid()
-          .openapi({ description: "The option's id, to put the same plate back in the bag." }),
+        id: z.uuid().openapi({
+          description:
+            "The option's id, to put the same plate back in the bag. For a counter order's " +
+            '"Extra portion", the dish\'s menu item id.',
+        }),
         groupLabel: z.string(),
         name: z.string(),
         priceKobo: z.number().int(),
@@ -107,7 +109,7 @@ export const OrderItemSchema = z.object({
  */
 export const CreateCounterOrderBody = z
   .object({
-    items: CartLinesSchema,
+    items: CounterLinesSchema,
     customerName: z.string().trim().min(1).max(101).optional(),
     phone: z.string().max(20).optional().openapi({ description: 'Nigerian number, if given.' }),
     kitchenNote: z.string().trim().max(300).optional(),
