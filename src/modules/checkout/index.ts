@@ -3,6 +3,7 @@ export { checkoutRoutes } from './routes';
 export { priceCart, quote, type PricingItem, type PricingStore } from './service';
 export {
   CartLinesSchema,
+  CounterLinesSchema,
   FulfilmentTypeSchema,
   QuoteSchema,
   type Quote,

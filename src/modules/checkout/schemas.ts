@@ -30,13 +30,42 @@ export const CartLineSchema = z.object({
 export const CartLinesSchema = z.array(CartLineSchema).min(1).max(30);
 
 /**
+ * A line entered at the counter: a cart line, plus what only staff can say. Web orders don't take
+ * these fields, so a customer can't drop their own pack charge.
+ */
+export const CounterLineSchema = CartLineSchema.extend({
+  ownPack: z
+    .boolean()
+    .nullish()
+    .openapi({
+      description:
+        'True when the customer brought their own pack: no pack is counted or charged for this ' +
+        'line. Left out, null or false: packs as usual.',
+    }),
+  extraPortionIds: z
+    .array(z.uuid())
+    .max(10)
+    .nullish()
+    .openapi({
+      description:
+        'Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ' +
+        "ids. Each is charged at that dish's own price and adds no pack; an id sent twice is two " +
+        'portions. They come back in options, with groupLabel "Extra portion".',
+    }),
+});
+export type CounterLine = z.infer<typeof CounterLineSchema>;
+
+export const CounterLinesSchema = z.array(CounterLineSchema).min(1).max(30);
+
+/**
  * What the bag holds. Prices, fees and totals are never read from the client: any such field
  * sent here is ignored, and the server prices the bag from its own menu and settings.
  */
 export const QuoteBody = z
   .object({ fulfilmentType: FulfilmentTypeSchema, items: CartLinesSchema })
   .openapi('QuoteRequest');
-export type QuoteInput = z.infer<typeof QuoteBody>;
+/** A bag to price: a customer's, or one entered at the counter. */
+export type QuoteInput = Omit<z.infer<typeof QuoteBody>, 'items'> & { items: CounterLine[] };
 
 export const QuoteLineOptionSchema = z.object({
   id: z.uuid(),

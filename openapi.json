@@ -1325,7 +1325,7 @@
                       "id": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "The option's id, to put the same plate back in the bag."
+                        "description": "The option's id, to put the same plate back in the bag. For a counter order's \"Extra portion\", the dish's menu item id."
                       },
                       "groupLabel": { "type": "string" },
                       "name": { "type": "string" },
@@ -1537,6 +1537,16 @@
                   "type": ["string", "null"],
                   "maxLength": 140,
                   "description": "For the kitchen, about this plate only (e.g. \"Less pepper\"). Left out, null or blank: none."
+                },
+                "ownPack": {
+                  "type": ["boolean", "null"],
+                  "description": "True when the customer brought their own pack: no pack is counted or charged for this line. Left out, null or false: packs as usual."
+                },
+                "extraPortionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "maxItems": 10,
+                  "description": "Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ids. Each is charged at that dish's own price and adds no pack; an id sent twice is two portions. They come back in options, with groupLabel \"Extra portion\"."
                 }
               },
               "required": ["menuItemId", "quantity"]
@@ -4813,7 +4823,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds) or an extra portion (field items.<i>.extraPortionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

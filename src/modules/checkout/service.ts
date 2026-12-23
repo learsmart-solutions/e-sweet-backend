@@ -67,6 +67,11 @@ const closedMessage = (store: PricingStore) =>
  * max (OPTIONS_INVALID, field items.<i>.optionIds); a pick sold out today is ITEM_UNAVAILABLE on
  * the same field. An option picked twice is two portions: both count toward the group's max and
  * both are charged. One plate costs the dish plus its picks.
+ *
+ * Counter lines only: ownPack counts no pack for the line, and extraPortionIds puts portions of
+ * other dishes on the plate, each at that dish's price and in the same pack. An extra portion
+ * needs none of its dish's own picks; one off the menu or sold out today is ITEM_UNAVAILABLE
+ * (field items.<i>.extraPortionIds).
  */
 export const priceCart = (
   input: QuoteInput,
@@ -108,7 +113,10 @@ const priceLines = (
       });
     }
     const basePrice = kobo(item.priceKobo);
-    const options = pickedOptions(item, line.optionIds ?? [], index, today);
+    const options = [
+      ...pickedOptions(item, line.optionIds ?? [], index, today),
+      ...extraPortions(byId, line.extraPortionIds ?? [], index, today),
+    ];
     const unitPrice = add(basePrice, sum(options.map((o) => kobo(o.priceKobo))));
     // An order line must cost something (order_items_price_chk): a ₦0 dish with ₦0 picks is a
     // menu mistake, refused here with a clear error rather than failing when the order is saved.
@@ -127,7 +135,7 @@ const priceLines = (
       unitPriceKobo: unitPrice as number,
       quantity: line.quantity,
       lineTotalKobo: times(unitPrice, line.quantity) as number,
-      needsPack: item.needsPack,
+      needsPack: item.needsPack && !line.ownPack,
     };
   });
 
@@ -206,13 +214,41 @@ const pickedOptions = (
   return options;
 };
 
+/** The group label an extra portion is saved under, beside the plate's picks. */
+export const EXTRA_PORTION_LABEL = 'Extra portion';
+
+/** Portions of other dishes on this plate, one entry each, priced from the menu. */
+const extraPortions = (
+  byId: ReadonlyMap<string, PricingItem>,
+  ids: readonly string[],
+  index: number,
+  today: string,
+): Quote['lines'][number]['options'] =>
+  ids.map((id) => {
+    const extra = byId.get(id);
+    if (!extra || !extra.listed || extra.soldOutOn === today) {
+      throw new AppError('ITEM_UNAVAILABLE', {
+        field: `items.${index}.extraPortionIds`,
+        message: extra
+          ? `${extra.name} is not available right now. Remove the extra portion to continue.`
+          : 'An extra portion is no longer on the menu. Remove it to continue.',
+      });
+    }
+    return {
+      id: extra.id,
+      groupLabel: EXTRA_PORTION_LABEL,
+      name: extra.name,
+      priceKobo: extra.priceKobo,
+    };
+  });
+
 /** Reads the store settings and the menu items, then prices the bag. */
 export const quote = async (db: Executor, clock: Clock, input: QuoteInput): Promise<Quote> => {
   const now = clock.now();
   const store = await getStore(db, { now: () => now });
   const items = await itemsForPricing(
     db,
-    input.items.map((line) => line.menuItemId),
+    input.items.flatMap((line) => [line.menuItemId, ...(line.extraPortionIds ?? [])]),
   );
   return priceCart(input, { items, store, today: lagosDate(now) });
 };

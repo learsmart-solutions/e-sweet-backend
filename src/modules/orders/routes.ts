@@ -104,8 +104,9 @@ const createCounterOrderRoute = createRoute({
     200: json(OrderSchema, 'A retry: the order entered earlier with this key.'),
     ...counterErrors,
     409: errorResponse(
-      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option ' +
-        '(field items.<i>.optionIds) is sold out or off the menu.',
+      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option ' +
+        '(field items.<i>.optionIds) or an extra portion (field items.<i>.extraPortionIds) is ' +
+        'sold out or off the menu.',
     ),
     422: errorResponse(
       'VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field ' +
