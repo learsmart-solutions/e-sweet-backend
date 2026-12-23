@@ -167,6 +167,10 @@
             "type": "integer",
             "description": "Integer kobo: ₦1,500 is 150000."
           },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "description": "One portion on another dish's plate, at the counter. Null: the same as priceKobo."
+          },
           "badge": { "type": ["string", "null"] },
           "category": {
             "type": "string",
@@ -189,6 +193,7 @@
           "name",
           "description",
           "priceKobo",
+          "extraPortionPriceKobo",
           "badge",
           "category",
           "image",
@@ -388,6 +393,13 @@
           "name": { "type": "string" },
           "description": { "type": "string" },
           "priceKobo": { "type": "integer" },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
+            "example": 250000
+          },
           "badge": { "type": ["string", "null"] },
           "image": { "type": ["string", "null"] },
           "sortOrder": { "type": "integer" },
@@ -408,6 +420,7 @@
           "name",
           "description",
           "priceKobo",
+          "extraPortionPriceKobo",
           "badge",
           "image",
           "sortOrder",
@@ -465,6 +478,14 @@
             "description": "Integer kobo: ₦1,500 is 150000.",
             "example": 250000
           },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000000,
+            "default": null,
+            "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
+            "example": 250000
+          },
           "badge": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -504,6 +525,13 @@
             "minimum": 0,
             "maximum": 10000000000,
             "description": "Integer kobo: ₦1,500 is 150000.",
+            "example": 250000
+          },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
             "example": 250000
           },
           "badge": {
@@ -1546,7 +1574,7 @@
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
-                  "description": "Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ids. Each is charged at that dish's own price and adds no pack; an id sent twice is two portions. They come back in options, with groupLabel \"Extra portion\"."
+                  "description": "Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ids. Each is charged at that dish's extra portion price (its own price if none is set) and adds no pack; an id sent twice is two portions. They come back in options, with groupLabel \"Extra portion\"."
                 }
               },
               "required": ["menuItemId", "quantity"]

@@ -13,6 +13,7 @@ const items: PricingItem[] = [
     id: JOLLOF,
     name: 'Party jollof rice',
     priceKobo: 250000,
+    extraPortionPriceKobo: null,
     needsPack: true,
     soldOutOn: null,
     listed: true,
@@ -22,6 +23,7 @@ const items: PricingItem[] = [
     id: COKE,
     name: 'Coke',
     priceKobo: 50000,
+    extraPortionPriceKobo: null,
     needsPack: false,
     soldOutOn: null,
     listed: true,
@@ -31,6 +33,7 @@ const items: PricingItem[] = [
     id: SUYA,
     name: 'Suya',
     priceKobo: 300000,
+    extraPortionPriceKobo: null,
     needsPack: true,
     soldOutOn: null,
     listed: true,
@@ -263,6 +266,7 @@ const plate = (groups: PricingGroup[] = [protein, sides]): PricingItem => ({
   id: PLATE,
   name: 'Jollof plate',
   priceKobo: 250000,
+  extraPortionPriceKobo: null,
   needsPack: true,
   soldOutOn: null,
   listed: true,
@@ -517,6 +521,14 @@ describe('counter lines: own pack and extra portions', () => {
       lineTotalKobo: 1700000,
     });
     expect(quote.packCount).toBe(2);
+  });
+
+  it('uses the extra portion price when one is set, and only for the extra', () => {
+    const menu = items.map((i) => (i.id === SUYA ? { ...i, extraPortionPriceKobo: 100000 } : i));
+    expect(at({ extraPortionIds: [SUYA] }, { items: menu }).lines[0]!.unitPriceKobo).toBe(350000);
+    expect(at({ menuItemId: SUYA }, { items: menu }).lines[0]!.unitPriceKobo).toBe(300000);
+    const free = items.map((i) => (i.id === SUYA ? { ...i, extraPortionPriceKobo: 0 } : i));
+    expect(at({ extraPortionIds: [SUYA] }, { items: free }).lines[0]!.unitPriceKobo).toBe(250000);
   });
 
   it("needs none of the extra dish's own required picks", () => {

@@ -194,6 +194,29 @@ describe('POST /api/counter/orders', () => {
     });
   });
 
+  it("charges an extra portion at the dish's extra portion price once one is set", async () => {
+    const setPrice = (kobo: number | null) =>
+      conn.client.query('update menu_items set extra_portion_price_kobo = $2 where id = $1', [
+        ID.suya,
+        kobo,
+      ]);
+    await setPrice(100000);
+    try {
+      const order = await entered({
+        items: [
+          { menuItemId: ID.jollof, quantity: 1, extraPortionIds: [ID.suya] },
+          { menuItemId: ID.suya, quantity: 1 },
+        ],
+      });
+      // The extra is 100000; suya as its own plate still costs 300000.
+      expect(order).toMatchObject({
+        items: [{ unitPriceKobo: 350000 }, { unitPriceKobo: 300000 }],
+      });
+    } finally {
+      await setPrice(null);
+    }
+  });
+
   it('keeps a name and phone when given, the phone in +234 form, and refuses a bad phone', async () => {
     const named = await entered({ ...pickupBody, customerName: 'Tunde', phone: '08031234567' });
     expect(named).toMatchObject({ customerName: 'Tunde', phone: '+2348031234567' });

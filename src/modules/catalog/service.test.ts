@@ -12,6 +12,7 @@ const row = (over: Partial<MenuRow>): MenuRow => ({
   name: 'Jollof',
   description: '',
   priceKobo: 250000,
+  extraPortionPriceKobo: null,
   badge: null,
   imageUrl: null,
   soldOutOn: null,

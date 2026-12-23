@@ -35,7 +35,7 @@ What they agree on: groups with min and max, attached to dishes, and the name an
 
 **Bag and pricing** (checkout):
 - A cart line becomes `{ menuItemId, quantity, optionIds?: uuid[] (≤ 10; an id sent twice is two portions, each charged and counted toward its group's max), note?: string (≤ 140, trimmed) }`. Both may also be null, which means none.
-- Counter lines (`POST /counter/orders`) also take `ownPack` (true: the customer brought a pack, so none is counted) and `extraPortionIds` (menu item ids of other dishes on the same plate, ≤ 10, repeats are portions). An extra portion costs its dish's price, adds no pack, needs none of that dish's own picks, and is saved as a pick labelled "Extra portion". Web lines don't have either.
+- Counter lines (`POST /counter/orders`) also take `ownPack` (true: the customer brought a pack, so none is counted) and `extraPortionIds` (menu item ids of other dishes on the same plate, ≤ 10, repeats are portions). An extra portion costs its dish's `extraPortionPriceKobo` (set by admins; null means the dish's own price), adds no pack, needs none of that dish's own picks, and is saved as a pick labelled "Extra portion". Web lines don't have either.
 - The "each dish once" rule goes: the same dish may be on several lines (one plate each, or quantity > 1 for identical plates). The bag stays at most 30 lines.
 - `priceCart` stays pure and checks each line:
   - every picked option belongs to a group attached to that dish;
