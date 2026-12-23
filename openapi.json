@@ -316,6 +316,38 @@
         },
         "required": ["email", "password"]
       },
+      "StaffMemberList": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/StaffMember" }
+          }
+        },
+        "required": ["members"]
+      },
+      "StaffMember": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Staff" },
+          {
+            "type": "object",
+            "properties": {
+              "active": {
+                "type": "boolean",
+                "description": "false once deactivated: they cannot sign in."
+              }
+            },
+            "required": ["active"]
+          }
+        ]
+      },
+      "StaffMemberResponse": {
+        "type": "object",
+        "properties": {
+          "member": { "$ref": "#/components/schemas/StaffMember" }
+        },
+        "required": ["member"]
+      },
       "StaffInvite": {
         "type": "object",
         "properties": {
@@ -2077,6 +2109,169 @@
           },
           "401": {
             "description": "UNAUTHENTICATED: no session, or it ended (12 h, 1 h idle, signed out).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/members": {
+      "get": {
+        "tags": ["Staff"],
+        "summary": "Admin: everyone who is or was staff, active first",
+        "security": [{ "staffSession": [] }],
+        "responses": {
+          "200": {
+            "description": "All staff members; active is false for a deactivated one.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffMemberList" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/members/{id}/deactivate": {
+      "post": {
+        "tags": ["Staff"],
+        "summary": "Admin: stop a staff member signing in, end their sessions and cancel invites they sent",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The staff member now (also when nothing had to change).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffMemberResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT: you cannot deactivate yourself.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the id is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/members/{id}/reactivate": {
+      "post": {
+        "tags": ["Staff"],
+        "summary": "Admin: let a deactivated staff member sign in again, with the same role and password",
+        "security": [{ "staffSession": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The staff member now (also when nothing had to change).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StaffMemberResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: not an admin, or not sent from our own origin.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR: the id is not a UUID.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

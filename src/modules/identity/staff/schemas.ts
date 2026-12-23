@@ -52,3 +52,17 @@ export const AcceptInviteBody = z
     password: passwordSchema,
   })
   .openapi('StaffInviteAccept');
+
+export const MemberIdParam = z.object({
+  id: z.uuid().openapi({ param: { name: 'id', in: 'path' } }),
+});
+
+export const MemberSchema = StaffSchema.extend({
+  active: z.boolean().openapi({ description: 'false once deactivated: they cannot sign in.' }),
+}).openapi('StaffMember');
+
+export const MemberResponse = z.object({ member: MemberSchema }).openapi('StaffMemberResponse');
+
+export const MemberListResponse = z
+  .object({ members: z.array(MemberSchema) })
+  .openapi('StaffMemberList');

@@ -1,8 +1,9 @@
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../../shared/tx';
 import {
   staffAccounts,
   staffInvites,
+  staffSessions,
   staffUsers,
   type InvitableRole,
   type StaffRole,
@@ -79,15 +80,17 @@ export const deleteExpiredSignInWindows = async (exec: Executor): Promise<number
 export const IDLE_MINUTES = 60;
 const TOUCH_EVERY_MINUTES = 5;
 
-/** active: used within the idle limit. stale: last write older than 5 minutes. */
+/** active: used within the idle limit, by staff not deactivated. stale: last write older than 5 minutes. */
 export const sessionActivity = async (
   exec: Executor,
   sessionId: string,
 ): Promise<{ active: boolean; stale: boolean } | undefined> => {
   const { rows } = await exec.execute<{ active: boolean; stale: boolean }>(sql`
-    select last_seen_at > now() - ${sql.raw(`interval '${IDLE_MINUTES} minutes'`)} as active,
-           last_seen_at < now() - ${sql.raw(`interval '${TOUCH_EVERY_MINUTES} minutes'`)} as stale
-      from staff_sessions where id = ${sessionId}`);
+    select s.last_seen_at > now() - ${sql.raw(`interval '${IDLE_MINUTES} minutes'`)}
+             and u.deactivated_at is null as active,
+           s.last_seen_at < now() - ${sql.raw(`interval '${TOUCH_EVERY_MINUTES} minutes'`)} as stale
+      from staff_sessions s join staff_users u on u.id = s.user_id
+     where s.id = ${sessionId}`);
   return rows[0];
 };
 
@@ -97,6 +100,59 @@ export const touchSession = async (exec: Executor, sessionId: string): Promise<v
 
 export const deleteSession = async (exec: Executor, sessionId: string): Promise<void> => {
   await exec.execute(sql`delete from staff_sessions where id = ${sessionId}`);
+};
+
+export const deleteSessionsOf = async (exec: Executor, userId: string): Promise<void> => {
+  await exec.delete(staffSessions).where(eq(staffSessions.userId, userId));
+};
+
+// ---- Staff members ---------------------------------------------------------------------------
+
+const memberColumns = {
+  id: staffUsers.id,
+  name: staffUsers.name,
+  email: staffUsers.email,
+  role: staffUsers.role,
+  active: sql<boolean>`${staffUsers.deactivatedAt} is null`,
+};
+
+export type MemberRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: StaffRole;
+  active: boolean;
+};
+
+/** Everyone who is or was staff: active first, then by name. */
+export const findMembers = (exec: Executor): Promise<MemberRow[]> =>
+  exec
+    .select(memberColumns)
+    .from(staffUsers)
+    .orderBy(sql`${staffUsers.deactivatedAt} is not null`, asc(staffUsers.name), staffUsers.id);
+
+export const isStaffActive = async (exec: Executor, id: string): Promise<boolean> => {
+  const rows = await exec
+    .select({ id: staffUsers.id })
+    .from(staffUsers)
+    .where(and(eq(staffUsers.id, id), isNull(staffUsers.deactivatedAt)));
+  return rows.length > 0;
+};
+
+/** Locks these staff rows, always in id order, so two admins acting on each other can't deadlock. */
+export const lockMembers = (tx: Tx, ids: readonly string[]): Promise<MemberRow[]> =>
+  tx
+    .select(memberColumns)
+    .from(staffUsers)
+    .where(inArray(staffUsers.id, [...ids]))
+    .orderBy(staffUsers.id)
+    .for('update');
+
+export const setMemberActive = async (tx: Tx, id: string, active: boolean): Promise<void> => {
+  await tx
+    .update(staffUsers)
+    .set({ deactivatedAt: active ? null : sql`now()`, updatedAt: sql`now()` })
+    .where(eq(staffUsers.id, id));
 };
 
 // ---- Creating staff --------------------------------------------------------------------------
@@ -155,6 +211,22 @@ export const revokeOpenInvite = async (tx: Tx, email: string): Promise<string | 
     )
     .returning({ id: staffInvites.id });
   return rows[0]?.id;
+};
+
+/** Revokes every open invite this staff member sent and returns their ids. */
+export const revokeInvitesSentBy = async (tx: Tx, staffId: string): Promise<string[]> => {
+  const rows = await tx
+    .update(staffInvites)
+    .set({ revokedAt: sql`now()` })
+    .where(
+      and(
+        eq(staffInvites.invitedBy, staffId),
+        isNull(staffInvites.acceptedAt),
+        isNull(staffInvites.revokedAt),
+      ),
+    )
+    .returning({ id: staffInvites.id });
+  return rows.map((row) => row.id);
 };
 
 /** A new invite expiring INVITE_HOURS from now on the database clock. */
