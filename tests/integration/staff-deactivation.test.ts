@@ -193,20 +193,38 @@ describe('deactivating a staff member', () => {
     expect((await accept(kept.token)).status).toBe(201);
   });
 
-  it('an invite they send at that same moment does not survive', async () => {
-    const { cookie } = await asAdmin();
-    const leaving = await makeAdmin(conn.db);
-    const leavingCookie = await signedIn(client, leaving);
+  // Rows are locked in id order, so who has the lower id decides which request can go first.
+  it.each([
+    ['lower', 0],
+    ['higher', 1],
+  ])(
+    'an invite they send at that same moment does not survive (their id is the %s one)',
+    async (_label, position) => {
+      const admins = [await makeAdmin(conn.db), await makeAdmin(conn.db)].sort((a, b) =>
+        a.id < b.id ? -1 : 1,
+      );
+      const leaving = admins[position]!;
+      const cookie = await signedIn(client, admins[1 - position]!);
+      const leavingCookie = await signedIn(client, leaving);
 
-    const [removed, invited] = await whileStaffRowsAreHeld([
-      () => deactivate(cookie, leaving.id),
-      () => invite(leavingCookie, 'backdoor@esweet.test'),
-    ]);
+      const [removed, invited] = await whileStaffRowsAreHeld([
+        () => deactivate(cookie, leaving.id),
+        () => invite(leavingCookie, 'backdoor@esweet.test'),
+      ]);
 
-    expect(removed!.status).toBe(200);
-    expect(invited!.status).toBe(401);
-    expect(await count('select 1 from staff_invites where revoked_at is null')).toBe(0);
-  });
+      expect(removed!.status).toBe(200);
+      // Refused if the deactivation went first; if the invite did, it was made and then revoked.
+      expect([201, 401]).toContain(invited!.status);
+      expect(await count('select 1 from staff_invites where revoked_at is null')).toBe(0);
+      if (invited!.status === 201) {
+        const { token } = (await invited!.json()) as { token: string };
+        const res = await client.call('POST', '/staff/invites/accept', {
+          body: { token, name: 'New Person', password: PASSWORD },
+        });
+        expect((await errorOf(res)).code).toBe('INVITE_INVALID');
+      }
+    },
+  );
 
   it('twice is fine: the same answer and only one audit row', async () => {
     const { cookie } = await asAdmin();
