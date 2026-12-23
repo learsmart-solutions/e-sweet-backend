@@ -564,6 +564,117 @@ describe('counter lines: own pack and extra portions', () => {
   });
 });
 
+describe('priceCart: custom plates', () => {
+  const SPAG = '55555555-5555-4555-8555-555555555555';
+  // Jollof (₦600 a portion) with Protein and Sides, spaghetti (₦1,700) sharing Sides, suya with no
+  // portion price.
+  const optional = { ...protein, min: 0, max: null };
+  const jollof: PricingItem = { ...plate([optional, sides]), extraPortionPriceKobo: 60000 };
+  const spag: PricingItem = {
+    ...plate([sides]),
+    id: SPAG,
+    name: 'Spaghetti',
+    priceKobo: 350000,
+    extraPortionPriceKobo: 170000,
+  };
+  const built = (
+    over: Partial<QuoteInput['items'][number]> = {},
+    menu = [...items, jollof, spag],
+  ) =>
+    price(
+      {
+        fulfilmentType: 'pickup',
+        items: [{ menuItemId: PLATE, quantity: 1, portionIds: [PLATE, SPAG, SPAG], ...over }],
+      },
+      { items: menu },
+    );
+  const portion = (id: string, name: string, priceKobo: number) => ({
+    id,
+    groupLabel: 'Portion',
+    name,
+    priceKobo,
+  });
+
+  it('charges every portion at its portion price, picks on top, in one pack', () => {
+    const quote = built({ portionIds: [SPAG, PLATE, SPAG], optionIds: [TURKEY, TURKEY, DODO] });
+    expect(quote.lines[0]).toMatchObject({
+      menuItemId: PLATE,
+      name: 'Custom plate',
+      basePriceKobo: 0,
+      unitPriceKobo: 60000 + 2 * 170000 + 2 * 50000 + 50000,
+      needsPack: true,
+    });
+    expect(quote.lines[0]!.options.map((o) => o.name)).toEqual([
+      'Spaghetti',
+      'Spaghetti',
+      'Jollof plate',
+      'Turkey',
+      'Turkey',
+      'Dodo',
+    ]);
+    expect(quote.lines[0]!.options[0]).toEqual(portion(SPAG, 'Spaghetti', 170000));
+    expect(quote).toMatchObject({ packCount: 1, packFeeKobo: 40000 });
+  });
+
+  it('packs per plate, and none when the counter says the customer brought one', () => {
+    expect(built({ quantity: 2 })).toMatchObject({ packCount: 2, subtotalKobo: 800000 });
+    expect(built({ ownPack: true }).packCount).toBe(0);
+  });
+
+  it('leaves an ordinary line of the same dish at its full price', () => {
+    for (const portionIds of [undefined, null]) {
+      expect(built({ portionIds }).lines[0]).toMatchObject({
+        name: 'Jollof plate',
+        unitPriceKobo: 250000,
+      });
+    }
+  });
+
+  it('counts a group two dishes share once, and keeps its limits', () => {
+    expect(built({ optionIds: [DODO, MOIN, EGG] }).lines[0]!.unitPriceKobo).toBe(580000);
+    const tooMany = errorFrom(() => built({ optionIds: [DODO, MOIN, EGG, SLAW] }));
+    expect(tooMany).toMatchObject({ code: 'OPTIONS_INVALID', field: 'items.0.optionIds' });
+    // Spaghetti alone offers no protein.
+    const wrong = errorFrom(() =>
+      built({ menuItemId: SPAG, portionIds: [SPAG], optionIds: [TURKEY] }),
+    );
+    expect(wrong.code).toBe('OPTIONS_INVALID');
+  });
+
+  it('refuses a dish that is sold out, off the menu, unknown or has no portion price', () => {
+    const withSpag = (over: Partial<PricingItem>) => [...items, jollof, { ...spag, ...over }];
+    for (const menu of [
+      withSpag({ soldOutOn: TODAY }),
+      withSpag({ listed: false }),
+      withSpag({ extraPortionPriceKobo: null }),
+      withSpag({ extraPortionPriceKobo: 0 }),
+      [...items, jollof],
+    ]) {
+      expect(errorFrom(() => built({}, menu))).toMatchObject({
+        code: 'ITEM_UNAVAILABLE',
+        field: 'items.0.portionIds',
+      });
+    }
+  });
+
+  it('refuses a menuItemId that is not on the plate', () => {
+    expect(errorFrom(() => built({ menuItemId: JOLLOF }))).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      field: 'items.0.portionIds',
+    });
+  });
+
+  it('is read from web and counter lines alike, 1 to 10 portions', () => {
+    const line = (n: number) => [
+      { menuItemId: PLATE, quantity: 1, portionIds: Array.from({ length: n }, () => PLATE) },
+    ];
+    expect(CartLinesSchema.parse(line(2))).toEqual(line(2));
+    expect(CounterLinesSchema.parse(line(10))).toEqual(line(10));
+    expect(CartLinesSchema.safeParse(line(0)).success).toBe(false);
+    expect(CartLinesSchema.safeParse(line(11)).success).toBe(false);
+  });
+});
+
 describe('cart lines (schema)', () => {
   const line = (over: object) => ({ menuItemId: PLATE, quantity: 1, ...over });
   const parse = (lines: object[]) => CartLinesSchema.safeParse(lines);

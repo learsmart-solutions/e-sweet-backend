@@ -102,6 +102,14 @@ const groupOptions = (rows: readonly OptionRow[], today: string): Map<string, Op
   return byItem;
 };
 
+/**
+ * Whether a dish can be a portion on a custom plate: once admins have set what one portion costs.
+ * Without a price (or at ₦0) it is sold only as its own plate.
+ */
+export const canBePortion = (
+  extraPortionPriceKobo: number | null,
+): extraPortionPriceKobo is number => extraPortionPriceKobo !== null && extraPortionPriceKobo > 0;
+
 /** A required group (min > 0) with fewer options left today than it requires can't be filled. */
 const cannotBeFilled = (group: OptionGroup): boolean =>
   group.options.filter((option) => option.available).length < group.min;
@@ -134,6 +142,7 @@ export const buildMenu = (
       description: row.description,
       priceKobo: row.priceKobo,
       extraPortionPriceKobo: row.extraPortionPriceKobo,
+      customPlate: canBePortion(row.extraPortionPriceKobo),
       badge: row.badge,
       category: row.categoryName,
       image: row.imageUrl,
@@ -240,6 +249,7 @@ const toAdminItem = (row: MenuItemRow, today: string): AdminMenuItem => ({
   description: row.description,
   priceKobo: row.priceKobo,
   extraPortionPriceKobo: row.extraPortionPriceKobo,
+  customPlate: canBePortion(row.extraPortionPriceKobo),
   badge: row.badge,
   image: row.imageUrl,
   sortOrder: row.sortOrder,

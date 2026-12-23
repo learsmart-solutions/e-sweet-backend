@@ -169,7 +169,11 @@
           },
           "extraPortionPriceKobo": {
             "type": ["integer", "null"],
-            "description": "One portion on another dish's plate, at the counter. Null: the same as priceKobo."
+            "description": "One portion on another dish's plate, or on a custom plate. Null: the same as priceKobo."
+          },
+          "customPlate": {
+            "type": "boolean",
+            "description": "True when the dish can be a portion on a custom plate (portionIds on an order line), at its extraPortionPriceKobo: once that price is set and above 0."
           },
           "badge": { "type": ["string", "null"] },
           "category": {
@@ -194,6 +198,7 @@
           "description",
           "priceKobo",
           "extraPortionPriceKobo",
+          "customPlate",
           "badge",
           "category",
           "image",
@@ -400,6 +405,10 @@
             "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
             "example": 250000
           },
+          "customPlate": {
+            "type": "boolean",
+            "description": "True when the dish can be a portion on a custom plate (portionIds on an order line), at its extraPortionPriceKobo: once that price is set and above 0."
+          },
           "badge": { "type": ["string", "null"] },
           "image": { "type": ["string", "null"] },
           "sortOrder": { "type": "integer" },
@@ -421,6 +430,7 @@
           "description",
           "priceKobo",
           "extraPortionPriceKobo",
+          "customPlate",
           "badge",
           "image",
           "sortOrder",
@@ -1205,7 +1215,7 @@
                 "name": { "type": "string" },
                 "basePriceKobo": {
                   "type": "integer",
-                  "description": "The dish's own price."
+                  "description": "The dish's own price; 0 for a custom plate (its portions are options)."
                 },
                 "options": {
                   "type": "array",
@@ -1284,6 +1294,13 @@
                   "maxItems": 10,
                   "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
+                "portionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                },
                 "note": {
                   "type": ["string", "null"],
                   "maxLength": 140,
@@ -1353,7 +1370,7 @@
                       "id": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "The option's id, to put the same plate back in the bag. For a counter order's \"Extra portion\", the dish's menu item id."
+                        "description": "The option's id, to put the same plate back in the bag. For a custom plate's \"Portion\" or a counter order's \"Extra portion\", the dish's menu item id."
                       },
                       "groupLabel": { "type": "string" },
                       "name": { "type": "string" },
@@ -1468,6 +1485,13 @@
                   "maxItems": 10,
                   "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
+                "portionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                },
                 "note": {
                   "type": ["string", "null"],
                   "maxLength": 140,
@@ -1560,6 +1584,13 @@
                   "items": { "type": "string", "format": "uuid" },
                   "maxItems": 10,
                   "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
+                },
+                "portionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -4621,7 +4652,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds) or a custom plate portion (field items.<i>.portionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4700,7 +4731,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds) or a custom plate portion (field items.<i>.portionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4851,7 +4882,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds) or an extra portion (field items.<i>.extraPortionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds), a custom plate portion (field items.<i>.portionIds) or an extra portion (field items.<i>.extraPortionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

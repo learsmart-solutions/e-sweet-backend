@@ -263,7 +263,9 @@ describe('menu items', () => {
 
     const res = await patch(120000);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ item: { extraPortionPriceKobo: 120000 } });
+    expect(await res.json()).toMatchObject({
+      item: { extraPortionPriceKobo: 120000, customPlate: true },
+    });
     expect(await onMenu()).toBe(120000);
     const rows = await auditRows(id);
     expect(rows.at(-1)).toMatchObject({

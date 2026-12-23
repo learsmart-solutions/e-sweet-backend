@@ -30,6 +30,12 @@ export const OptionGroupSchema = z
   })
   .openapi('OptionGroup');
 
+const CustomPlate = z.boolean().openapi({
+  description:
+    'True when the dish can be a portion on a custom plate (portionIds on an order line), at its ' +
+    'extraPortionPriceKobo: once that price is set and above 0.',
+});
+
 export const MenuItemSchema = z
   .object({
     id: z.uuid(),
@@ -39,8 +45,9 @@ export const MenuItemSchema = z
     priceKobo: z.number().int().openapi({ description: 'Integer kobo: ₦1,500 is 150000.' }),
     extraPortionPriceKobo: z.number().int().nullable().openapi({
       description:
-        "One portion on another dish's plate, at the counter. Null: the same as priceKobo.",
+        "One portion on another dish's plate, or on a custom plate. Null: the same as priceKobo.",
     }),
+    customPlate: CustomPlate,
     badge: z.string().nullable(),
     category: z
       .string()
@@ -237,6 +244,7 @@ export const AdminMenuItemSchema = z
     description: z.string(),
     priceKobo: z.number().int(),
     extraPortionPriceKobo: ExtraPortionPrice,
+    customPlate: CustomPlate,
     badge: z.string().nullable(),
     image: z.string().nullable(),
     sortOrder: z.number().int(),
