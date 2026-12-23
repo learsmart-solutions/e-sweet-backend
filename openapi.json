@@ -53,6 +53,7 @@
                   "CODE_INVALID",
                   "CODE_EXPIRED",
                   "CODE_LOCKED",
+                  "SIGN_UP_AGAIN",
                   "RESET_TOKEN_INVALID",
                   "PHONE_TAKEN",
                   "INVALID_PHONE",
@@ -3799,6 +3800,7 @@
       "post": {
         "tags": ["Customer sign-in"],
         "summary": "Create an email and password account and email a 6-digit code (no session yet)",
+        "description": "Also sets a 24-hour httpOnly cookie that verify-email needs, so only the browser that signed up can finish. Signing up again replaces an unverified account and its cookie.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3863,6 +3865,7 @@
       "post": {
         "tags": ["Customer sign-in"],
         "summary": "Enter the emailed code: verifies the email and signs in",
+        "description": "Needs the cookie set by signup, or by a login with the right password (EMAIL_NOT_VERIFIED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -3881,7 +3884,7 @@
             }
           },
           "400": {
-            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).",
+            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries). SIGN_UP_AGAIN: this browser did not start the current sign-up for this email; go back to sign-up.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4042,7 +4045,7 @@
             }
           },
           "403": {
-            "description": "EMAIL_NOT_VERIFIED (right password), or FORBIDDEN (origin).",
+            "description": "EMAIL_NOT_VERIFIED (right password; sets the cookie verify-email needs), or FORBIDDEN (origin).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

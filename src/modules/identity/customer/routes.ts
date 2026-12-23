@@ -1,9 +1,10 @@
 import { createRoute } from '@hono/zod-openapi';
 import type { Context, MiddlewareHandler } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
 import { csrf } from '../../../http/csrf';
 import { createRouter, errorResponse, jsonBody, type AppEnv } from '../../../http/openapi';
 import { googleClientIdOf } from '../../../shared/config';
-import { CUSTOMER_SESSION_COOKIE } from './auth';
+import { CUSTOMER_SESSION_COOKIE, SIGNUP_COOKIE, SIGNUP_COOKIE_SECONDS } from './auth';
 import { customerContext, requireCustomer } from './middleware';
 import {
   AuthResultSchema,
@@ -60,6 +61,9 @@ const signupRoute = createRoute({
   path: '/auth/signup',
   tags,
   summary: 'Create an email and password account and email a 6-digit code (no session yet)',
+  description:
+    'Also sets a 24-hour httpOnly cookie that verify-email needs, so only the browser that signed ' +
+    'up can finish. Signing up again replaces an unverified account and its cookie.',
   request: { body: jsonBody(SignupBody) },
   responses: {
     200: json(CodeSentSchema, 'Account created (or an unverified one replaced); code sent.'),
@@ -78,10 +82,15 @@ const verifyRoute = createRoute({
   path: '/auth/verify-email',
   tags,
   summary: 'Enter the emailed code: verifies the email and signs in',
+  description:
+    'Needs the cookie set by signup, or by a login with the right password (EMAIL_NOT_VERIFIED).',
   request: { body: jsonBody(VerifyEmailBody) },
   responses: {
     200: json(AuthResultSchema, 'Signed in; the session is in an httpOnly cookie.'),
-    400: errorResponse('CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).'),
+    400: errorResponse(
+      'CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries). SIGN_UP_AGAIN: this ' +
+        'browser did not start the current sign-up for this email; go back to sign-up.',
+    ),
     403: forbidden,
     422: invalid,
     429: limited,
@@ -129,7 +138,9 @@ const loginRoute = createRoute({
   responses: {
     200: json(AuthResultSchema, 'Signed in; the session is in an httpOnly cookie.'),
     401: errorResponse('INVALID_CREDENTIALS: unknown email or wrong password (same answer).'),
-    403: errorResponse('EMAIL_NOT_VERIFIED (right password), or FORBIDDEN (origin).'),
+    403: errorResponse(
+      'EMAIL_NOT_VERIFIED (right password; sets the cookie verify-email needs), or FORBIDDEN (origin).',
+    ),
     409: errorResponse('USE_GOOGLE: this account signs in with Google.'),
     422: invalid,
     429: limited,
@@ -253,6 +264,16 @@ const setCookies = (c: Context<AppEnv>, cookies: string[]) => {
   for (const cookie of cookies) c.header('Set-Cookie', cookie, { append: true });
 };
 
+/** Set as soon as the service gives the token, so it is also sent with an error answer. */
+const giveSignupCookie = (c: Context<AppEnv>) => (token: string) =>
+  setCookie(c, SIGNUP_COOKIE, token, {
+    path: '/',
+    secure: true,
+    httpOnly: true,
+    sameSite: 'Strict',
+    maxAge: SIGNUP_COOKIE_SECONDS,
+  });
+
 /** Nothing here may be cached by a browser or by Cloudflare. */
 const noStore: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
@@ -278,12 +299,16 @@ export const customerRoutes = (deps: CustomerDeps) => {
   routes.openapi(signupRoute, async (c) => {
     const body = c.req.valid('json');
     const ctx = await customerContext(c);
-    return c.json(await signUp(ctx, requestFacts(c), deps.email(c.env), body), 200);
+    const sent = await signUp(ctx, requestFacts(c), deps.email(c.env), body, giveSignupCookie(c));
+    return c.json(sent, 200);
   });
 
   routes.openapi(verifyRoute, async (c) => {
     const ctx = await customerContext(c);
-    const result = await verifyEmail(ctx, requestFacts(c), c.req.valid('json'));
+    const result = await verifyEmail(ctx, requestFacts(c), {
+      ...c.req.valid('json'),
+      signupToken: getCookie(c, SIGNUP_COOKIE),
+    });
     setCookies(c, result.setCookies);
     return c.json({ user: await getCustomerView(ctx, result.userId) }, 200);
   });
@@ -301,7 +326,7 @@ export const customerRoutes = (deps: CustomerDeps) => {
 
   routes.openapi(loginRoute, async (c) => {
     const ctx = await customerContext(c);
-    const result = await logIn(ctx, requestFacts(c), c.req.valid('json'));
+    const result = await logIn(ctx, requestFacts(c), c.req.valid('json'), giveSignupCookie(c));
     setCookies(c, result.setCookies);
     return c.json({ user: await getCustomerView(ctx, result.userId) }, 200);
   });
