@@ -37,6 +37,10 @@ export const MenuItemSchema = z
     name: z.string(),
     description: z.string(),
     priceKobo: z.number().int().openapi({ description: 'Integer kobo: ₦1,500 is 150000.' }),
+    extraPortionPriceKobo: z.number().int().nullable().openapi({
+      description:
+        "One portion on another dish's plate, at the counter. Null: the same as priceKobo.",
+    }),
     badge: z.string().nullable(),
     category: z
       .string()
@@ -174,6 +178,12 @@ const NeedsPack = z.boolean().openapi({
     'the main dish’s pack.',
 });
 
+const ExtraPortionPrice = PriceKobo.nullable().openapi({
+  description:
+    "What one portion costs when it is added to another dish's plate at the counter, in kobo. " +
+    "Null: the same as the dish's own price.",
+});
+
 export const NewMenuItemBody = z
   .strictObject({
     categoryId: z.uuid(),
@@ -181,6 +191,7 @@ export const NewMenuItemBody = z
     slug: Slug.optional(),
     description: z.string().trim().max(500).default(''),
     priceKobo: PriceKobo,
+    extraPortionPriceKobo: ExtraPortionPrice.default(null),
     badge: Badge.default(null),
     image: ImageUrl.default(null),
     sortOrder: SortOrder.default(0),
@@ -196,6 +207,7 @@ export const MenuItemPatchBody = z
     name: Name(80).optional(),
     description: z.string().trim().max(500).optional(),
     priceKobo: PriceKobo.optional(),
+    extraPortionPriceKobo: ExtraPortionPrice.optional(),
     badge: Badge.optional(),
     image: ImageUrl.optional(),
     sortOrder: SortOrder.optional(),
@@ -224,6 +236,7 @@ export const AdminMenuItemSchema = z
     name: z.string(),
     description: z.string(),
     priceKobo: z.number().int(),
+    extraPortionPriceKobo: ExtraPortionPrice,
     badge: z.string().nullable(),
     image: z.string().nullable(),
     sortOrder: z.number().int(),

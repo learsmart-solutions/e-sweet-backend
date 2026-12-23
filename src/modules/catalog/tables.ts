@@ -38,6 +38,9 @@ export const menuItems = pgTable(
     description: text('description').notNull().default(''),
     // Integer kobo (₦1,500 = 150000). Only shared/money.ts does arithmetic on it.
     priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
+    // What one portion costs when it is served on another dish's plate (counter orders). Null: the
+    // same as the dish's own price.
+    extraPortionPriceKobo: bigint('extra_portion_price_kobo', { mode: 'number' }),
     badge: text('badge'),
     imageUrl: text('image_url'),
     // Food goes in a take-away pack (one per unit ordered, at the store's pack fee); drinks don't.
@@ -52,6 +55,7 @@ export const menuItems = pgTable(
   (table) => [
     index('menu_items_category_idx').on(table.categoryId),
     check('menu_items_price_kobo_nonneg', sql`${table.priceKobo} >= 0`),
+    check('menu_items_extra_portion_price_nonneg', sql`${table.extraPortionPriceKobo} >= 0`),
     index('menu_items_active_idx')
       .on(table.categoryId, table.sortOrder)
       .where(sql`${table.archivedAt} is null`),

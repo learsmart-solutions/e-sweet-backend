@@ -12,6 +12,7 @@ export type MenuRow = {
   name: string;
   description: string;
   priceKobo: number;
+  extraPortionPriceKobo: number | null;
   badge: string | null;
   imageUrl: string | null;
   soldOutOn: string | null;
@@ -35,6 +36,7 @@ export const listActiveMenuRows = (db: Executor): Promise<MenuRow[]> =>
       name: menuItems.name,
       description: menuItems.description,
       priceKobo: menuItems.priceKobo,
+      extraPortionPriceKobo: menuItems.extraPortionPriceKobo,
       badge: menuItems.badge,
       imageUrl: menuItems.imageUrl,
       soldOutOn: menuItems.soldOutOn,
@@ -177,6 +179,7 @@ export type PricingRow = {
   id: string;
   name: string;
   priceKobo: number;
+  extraPortionPriceKobo: number | null;
   needsPack: boolean;
   soldOutOn: string | null;
   listed: boolean;
@@ -197,6 +200,7 @@ export const listPricingRows = async (
           id: menuItems.id,
           name: menuItems.name,
           priceKobo: menuItems.priceKobo,
+          extraPortionPriceKobo: menuItems.extraPortionPriceKobo,
           needsPack: menuItems.needsPack,
           soldOutOn: menuItems.soldOutOn,
           listed: sql<boolean>`(${menuItems.archivedAt} is null and ${categories.archivedAt} is null)`,

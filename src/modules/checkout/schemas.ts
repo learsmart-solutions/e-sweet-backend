@@ -49,7 +49,7 @@ export const CounterLineSchema = CartLineSchema.extend({
     .openapi({
       description:
         'Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ' +
-        "ids. Each is charged at that dish's own price and adds no pack; an id sent twice is two " +
+        "ids. Each is charged at that dish's extra portion price (its own price if none is set) and adds no pack; an id sent twice is two " +
         'portions. They come back in options, with groupLabel "Extra portion".',
     }),
 });

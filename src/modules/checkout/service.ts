@@ -31,6 +31,8 @@ export type PricingItem = {
   id: string;
   name: string;
   priceKobo: number;
+  /** One portion on another dish's plate; null: the same as priceKobo. */
+  extraPortionPriceKobo: number | null;
   needsPack: boolean;
   /** Lagos date (YYYY-MM-DD) it was marked sold out, or null. */
   soldOutOn: string | null;
@@ -69,7 +71,7 @@ const closedMessage = (store: PricingStore) =>
  * both are charged. One plate costs the dish plus its picks.
  *
  * Counter lines only: ownPack counts no pack for the line, and extraPortionIds puts portions of
- * other dishes on the plate, each at that dish's price and in the same pack. An extra portion
+ * other dishes on the plate, each at that dish's extra portion price and in the same pack. An extra portion
  * needs none of its dish's own picks; one off the menu or sold out today is ITEM_UNAVAILABLE
  * (field items.<i>.extraPortionIds).
  */
@@ -238,7 +240,7 @@ const extraPortions = (
       id: extra.id,
       groupLabel: EXTRA_PORTION_LABEL,
       name: extra.name,
-      priceKobo: extra.priceKobo,
+      priceKobo: extra.extraPortionPriceKobo ?? extra.priceKobo,
     };
   });
 
