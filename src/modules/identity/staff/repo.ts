@@ -23,44 +23,71 @@ export const findStaffNames = async (
 
 // ---- Sign-in counters (fixed 15-minute windows, timed by the database clock) -----------------
 
-export const SIGN_IN_LIMITS = { email: 10, ip: 20, windowMinutes: 15 } as const;
+/**
+ * Failures allowed in a window. pair: one email from one network, so a stranger's wrong passwords
+ * block only the stranger. ip: one network, across emails. email: one email across all networks,
+ * which slows guessing spread over many of them; high, because reaching it locks the owner out too.
+ */
+export const SIGN_IN_LIMITS = { pair: 10, ip: 20, email: 100, windowMinutes: 15 } as const;
+const PAIR_BUCKET = 'staff_sign_in_pair';
 const EMAIL_BUCKET = 'staff_sign_in_email';
 const IP_BUCKET = 'staff_sign_in_ip';
 const WINDOW = sql.raw(`interval '${SIGN_IN_LIMITS.windowMinutes} minutes'`);
 
+export type SignInKeys = { pair: string; email: string; ip: string };
+
 /**
- * Counts one attempt for the email and one for the IP before the password is checked, and returns
- * the new counts. One atomic upsert per counter, so concurrent requests each get their own count:
- * 100 requests sent at once still get only `limit` password checks. A window older than 15 minutes
- * starts again at 1.
+ * Counts one use of each counter and returns the new counts. One atomic upsert per counter, so
+ * concurrent requests each get their own count. A window older than 15 minutes starts again at 1.
  */
-export const countSignInAttempt = async (
+const countAttempt = async (
   exec: Executor,
-  keys: { email: string; ip: string },
-): Promise<{ email: number; ip: number }> => {
+  counters: { bucket: string; key: string }[],
+): Promise<Map<string, number>> => {
+  const values = sql.join(
+    counters.map(({ bucket, key }) => sql`(${bucket}, ${key}, now(), 1)`),
+    sql`, `,
+  );
   const { rows } = await exec.execute<{ bucket: string; count: number }>(sql`
     insert into auth_rate_limits as r (bucket, key, window_started_at, count)
-    values (${EMAIL_BUCKET}, ${keys.email}, now(), 1), (${IP_BUCKET}, ${keys.ip}, now(), 1)
+    values ${values}
     on conflict (bucket, key) do update set
       count = case when r.window_started_at <= now() - ${WINDOW} then 1 else r.count + 1 end,
       window_started_at =
         case when r.window_started_at <= now() - ${WINDOW} then now() else r.window_started_at end
     returning bucket, count`);
-  const count = (bucket: string) => rows.find((row) => row.bucket === bucket)?.count ?? 0;
-  return { email: count(EMAIL_BUCKET), ip: count(IP_BUCKET) };
+  return new Map(rows.map((row) => [row.bucket, row.count]));
 };
 
-/** A successful sign-in clears the email's count and gives back its attempt on the IP. */
-export const forgiveSignIn = async (
-  exec: Executor,
-  keys: { email: string; ip: string },
-): Promise<void> => {
+/**
+ * Counts one attempt before the password is checked; false when it is over a limit. 100 requests
+ * sent at once still get only `limit` password checks. The email's count across networks goes up
+ * only when the network itself is still allowed, so one blocked network can't use it up.
+ */
+export const reserveSignInAttempt = async (exec: Executor, keys: SignInKeys): Promise<boolean> => {
+  const own = await countAttempt(exec, [
+    { bucket: PAIR_BUCKET, key: keys.pair },
+    { bucket: IP_BUCKET, key: keys.ip },
+  ]);
+  if (own.get(PAIR_BUCKET)! > SIGN_IN_LIMITS.pair || own.get(IP_BUCKET)! > SIGN_IN_LIMITS.ip) {
+    return false;
+  }
+  const all = await countAttempt(exec, [{ bucket: EMAIL_BUCKET, key: keys.email }]);
+  return all.get(EMAIL_BUCKET)! <= SIGN_IN_LIMITS.email;
+};
+
+/**
+ * A successful sign-in clears the email's failures from this network and gives back its attempt on
+ * the shared counters. Failures from other networks keep counting.
+ */
+export const forgiveSignIn = async (exec: Executor, keys: SignInKeys): Promise<void> => {
   await exec.execute(
-    sql`delete from auth_rate_limits where bucket = ${EMAIL_BUCKET} and key = ${keys.email}`,
+    sql`delete from auth_rate_limits where bucket = ${PAIR_BUCKET} and key = ${keys.pair}`,
   );
   await exec.execute(sql`
     update auth_rate_limits set count = greatest(count - 1, 0)
-     where bucket = ${IP_BUCKET} and key = ${keys.ip}`);
+     where (bucket = ${IP_BUCKET} and key = ${keys.ip})
+        or (bucket = ${EMAIL_BUCKET} and key = ${keys.email})`);
 };
 
 /**
@@ -70,7 +97,8 @@ export const forgiveSignIn = async (
 export const deleteExpiredSignInWindows = async (exec: Executor): Promise<number> => {
   const result = await exec.execute(sql`
     delete from auth_rate_limits
-     where bucket in (${EMAIL_BUCKET}, ${IP_BUCKET}) and window_started_at <= now() - ${WINDOW}`);
+     where bucket in (${PAIR_BUCKET}, ${EMAIL_BUCKET}, ${IP_BUCKET})
+       and window_started_at <= now() - ${WINDOW}`);
   return result.rowCount ?? 0;
 };
 

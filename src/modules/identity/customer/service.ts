@@ -77,12 +77,17 @@ const RESET_OTP = 'forget-password';
 
 type CodeAction = 'signup' | 'resend' | 'forgot';
 
-/** HMACs of the email and IP network under a key derived for customer counters. */
+/**
+ * HMACs of the email, the IP network and the two together (pair), under a key derived for customer
+ * counters.
+ */
 const counterKeys = async (secret: string, email: string, ip: string) => {
   const key = await deriveSecret(secret, 'customer-counters');
+  const network = rateLimitNetwork(ip);
   return {
     email: await keyedHash(key, `email:${email}`),
-    ip: await keyedHash(key, `ip:${rateLimitNetwork(ip)}`),
+    ip: await keyedHash(key, `ip:${network}`),
+    pair: await keyedHash(key, `pair:${network}|${email}`),
   };
 };
 
@@ -336,11 +341,11 @@ export const verifyEmail = async (
 // ---- Password sign-in --------------------------------------------------------------------------
 
 /**
- * Email and password sign-in. A sliding 15-minute window: at most 10 attempts per email and 20 per
- * IP are checked, each counted before the password is (a refused request adds nothing, so the
- * window slides and the account owner gets back in). Unknown email and wrong password get the
- * same answer; a Google-only account gets USE_GOOGLE; the right password on an unverified email
- * gets EMAIL_NOT_VERIFIED.
+ * Email and password sign-in. In a sliding 15-minute window (LOGIN_LIMITS), at most 10 attempts are
+ * checked per email from one network, 20 per network and 100 per email, each counted before the
+ * password is (a refused request adds nothing, so the window slides). Unknown email and wrong
+ * password get the same answer; a Google-only account gets USE_GOOGLE; the right password on an
+ * unverified email gets EMAIL_NOT_VERIFIED.
  */
 export const logIn = async (
   ctx: CustomerContext,
@@ -367,7 +372,10 @@ export const logIn = async (
       headers: req.headers,
       returnHeaders: true,
     });
-    await forgiveLogin(ctx.db, { emailKey: keys.email, ipAttemptId: reservation.ipAttemptId });
+    await forgiveLogin(ctx.db, {
+      pairKey: keys.pair,
+      sharedAttemptIds: reservation.sharedAttemptIds,
+    });
     // The body also carries the session token: dropped here, it travels only in the cookie.
     return { userId: response.user.id, setCookies: headers.getSetCookie() };
   } catch (error) {
@@ -552,8 +560,7 @@ export const resetPassword = async (
     );
   }
   // Whoever holds the code owns the email: earlier failed sign-ins no longer count against it.
-  const emailKey = (await counterKeys(ctx.secret, input.email, '')).email;
-  await clearLoginFailures(ctx.db, emailKey);
+  await clearLoginFailures(ctx.db, await counterKeys(ctx.secret, input.email, req.ip));
   await deleteCodesFor(ctx.db, input.email);
   return { status: 'password_reset' };
 };

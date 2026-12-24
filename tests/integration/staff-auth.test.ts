@@ -258,6 +258,9 @@ describe('staff sign-in', () => {
   });
 });
 
+// In any 15-minute window: 10 failures per email from one network (IPv6 per /64), so a stranger's
+// wrong passwords block only the stranger; 20 per network across emails; and 100 per email across
+// all networks, which slows guessing spread over many of them.
 describe('sign-in rate limit (counted in Postgres)', () => {
   const wrongTimes = async (email: string, times: number, ip?: string) => {
     for (let i = 0; i < times; i++) {
@@ -266,7 +269,7 @@ describe('sign-in rate limit (counted in Postgres)', () => {
     }
   };
 
-  it('after 10 wrong passwords for one email, even the right one is refused', async () => {
+  it('after 10 wrong passwords for one email from one network, even the right one is refused there', async () => {
     const admin = await makeAdmin(conn.db);
     await wrongTimes(admin.email, 10);
 
@@ -278,13 +281,77 @@ describe('sign-in rate limit (counted in Postgres)', () => {
     expect(await sessionCount(admin.id)).toBe(0);
   });
 
-  it('counts per email whatever the case or spacing, and from any IP', async () => {
+  it('counts per email whatever the case or spacing', async () => {
     const admin = await makeAdmin(conn.db);
     await wrongTimes(admin.email.toUpperCase(), 4, '198.51.100.1');
-    await wrongTimes(` ${admin.email} `, 6, '198.51.100.2');
+    await wrongTimes(` ${admin.email} `, 6, '198.51.100.1');
 
-    expect((await client.signIn(admin.email, PASSWORD, { ip: '198.51.100.3' })).status).toBe(429);
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '198.51.100.1' })).status).toBe(429);
   });
+
+  it('wrong passwords from another network do not lock the staff member out', async () => {
+    const admin = await makeAdmin(conn.db);
+    await wrongTimes(admin.email, 10, '198.51.100.66');
+
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '198.51.100.66' })).status).toBe(429);
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '203.0.113.7' })).status).toBe(200);
+  });
+
+  it('refused tries do not count towards the limit across networks, so one network cannot trip it', async () => {
+    const admin = await makeAdmin(conn.db);
+    await wrongTimes(admin.email, 10, '198.51.100.66');
+    for (let i = 0; i < 100; i++) {
+      const res = await client.signIn(admin.email, 'Wrong#Password1', { ip: '198.51.100.66' });
+      expect(res.status).toBe(429);
+    }
+
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '203.0.113.7' })).status).toBe(200);
+  });
+
+  it('the staff member signing in does not give another network more guesses', async () => {
+    const admin = await makeAdmin(conn.db);
+    await wrongTimes(admin.email, 10, '198.51.100.66');
+
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '203.0.113.7' })).status).toBe(200);
+
+    expect(
+      (await client.signIn(admin.email, 'Wrong#Password1', { ip: '198.51.100.66' })).status,
+    ).toBe(429);
+  });
+
+  it('per email, a whole IPv6 /64 is one network; the next /64 is another', async () => {
+    const admin = await makeAdmin(conn.db);
+    for (let i = 1; i <= 10; i++) await wrongTimes(admin.email, 1, `2001:db8:5:6::${i}`);
+
+    expect(
+      (await client.signIn(admin.email, PASSWORD, { ip: '2001:db8:5:6:ffff::1' })).status,
+    ).toBe(429);
+    expect((await client.signIn(admin.email, PASSWORD, { ip: '2001:db8:5:7::1' })).status).toBe(
+      200,
+    );
+  });
+
+  // 100 real password hashes: longer than the default timeout on a slow machine.
+  it(
+    'guessing one email from many networks at once gets no more than 100 password checks',
+    { timeout: 240_000 },
+    async () => {
+      const admin = await makeAdmin(conn.db);
+      const networks = Array.from({ length: 11 }, (_, i) => `198.51.100.${100 + i}`);
+
+      const statuses: number[] = [];
+      for (let round = 0; round < 10; round++) {
+        const answers = await Promise.all(
+          networks.map((ip) => client.signIn(admin.email, 'Wrong#Password1', { ip })),
+        );
+        statuses.push(...answers.map((res) => res.status));
+      }
+
+      expect(statuses.filter((status) => status === 401)).toHaveLength(100);
+      expect(statuses.filter((status) => status === 429)).toHaveLength(10);
+      expect((await client.signIn(admin.email, PASSWORD, { ip: '203.0.113.7' })).status).toBe(429);
+    },
+  );
 
   it('the email limit does not lock out another account on the same IP', async () => {
     const [locked, other] = [await makeAdmin(conn.db), await makeAdmin(conn.db)];
@@ -343,7 +410,7 @@ describe('sign-in rate limit (counted in Postgres)', () => {
     }
   });
 
-  it('the window ends: 15 minutes later the email can sign in again', async () => {
+  it('the window ends: 15 minutes later that network can sign in again', async () => {
     const admin = await makeAdmin(conn.db);
     await wrongTimes(admin.email, 10);
     expect((await client.signIn(admin.email, PASSWORD)).status).toBe(429);
@@ -355,7 +422,7 @@ describe('sign-in rate limit (counted in Postgres)', () => {
     expect((await client.signIn(admin.email, PASSWORD)).status).toBe(200);
   });
 
-  it('a successful sign-in clears the email counter', async () => {
+  it('a successful sign-in clears the failures for that email and network', async () => {
     const admin = await makeAdmin(conn.db);
     await wrongTimes(admin.email, 9);
     expect((await client.signIn(admin.email, PASSWORD)).status).toBe(200);
@@ -383,7 +450,7 @@ describe('sign-in rate limit (counted in Postgres)', () => {
     await wrongTimes(admin.email, 10, '198.51.100.30');
 
     const freshIsolate = staffClient(buildApp());
-    expect((await freshIsolate.signIn(admin.email, PASSWORD, { ip: '198.51.100.31' })).status).toBe(
+    expect((await freshIsolate.signIn(admin.email, PASSWORD, { ip: '198.51.100.30' })).status).toBe(
       429,
     );
 
@@ -411,6 +478,18 @@ describe('cleaning up sign-in counters', () => {
     const { rows } = await conn.client.query('select key from auth_rate_limits');
     expect(rows).toEqual([{ key: 'live' }]);
     expect(await cleanUpSignInCounters(conn.db)).toBe(0);
+  });
+
+  it('deletes every counter a failed sign-in leaves, once its window has ended', async () => {
+    const admin = await makeAdmin(conn.db);
+    expect((await client.signIn(admin.email, 'Wrong#Password1')).status).toBe(401);
+    await conn.client.query(
+      `update auth_rate_limits set window_started_at = window_started_at - interval '15 minutes 1 second'`,
+    );
+
+    await cleanUpSignInCounters(conn.db);
+
+    expect((await conn.client.query('select 1 from auth_rate_limits')).rows).toHaveLength(0);
   });
 
   it('runs from the daily cron schedule', async () => {
