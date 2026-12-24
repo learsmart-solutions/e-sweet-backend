@@ -56,11 +56,11 @@ describe('scheduled jobs', () => {
   it.each([
     [NOTIFICATIONS_CRON, 1],
     [PAYMENTS_CRON, 5],
-  ])('%s runs from 09:00 to midnight in Lagos', (cron, every) => {
+  ])('%s runs from 07:00 to midnight in Lagos', (cron, every) => {
     const runs = runsOf(cron);
-    expect(runs[0]).toBe(lagos(9));
+    expect(runs[0]).toBe(lagos(7));
     expect(runs.at(-1)).toBe(lagos(24) - every);
-    expect(runs).toHaveLength((15 * 60) / every);
+    expect(runs).toHaveLength((17 * 60) / every);
   });
 
   it.each(['send_notifications', 'retry_webhook_events', 'expire_unpaid_orders'])(

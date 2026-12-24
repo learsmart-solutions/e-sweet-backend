@@ -28,7 +28,7 @@
   // and must list the same schedules (src/jobs/scheduled.test.ts checks). In order: daily, payments
   // and emails by day, and both hourly overnight so the Neon database can sleep. Inherited by every
   // environment except staging, which sets its own.
-  "triggers": { "crons": ["30 2 * * *", "*/5 8-22 * * *", "* 8-22 * * *", "35 0-7,23 * * *"] },
+  "triggers": { "crons": ["30 2 * * *", "*/5 6-22 * * *", "* 6-22 * * *", "35 0-5,23 * * *"] },
 
   // Bindings are not inherited by environments, so each one names its own Hyperdrive config.
   // Each Hyperdrive config points at the Neon branch of the same name (see README).

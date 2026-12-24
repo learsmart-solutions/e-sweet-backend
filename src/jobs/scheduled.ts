@@ -34,22 +34,22 @@ import { systemClock } from '../shared/time';
 /** Every day at 02:30 UTC (03:30 in Lagos), when the kitchen is closed. Also in wrangler.jsonc. */
 export const DAILY_CRON = '30 2 * * *';
 
-// The two frequent jobs run from 09:00 to 23:59 in Lagos (08:00 to 22:59 UTC): opening hours, then
-// time for the last orders' payments to settle (IN_FLIGHT_CAP_MINUTES). Run all night, they would
-// keep the Neon database awake, which is billed; NIGHT_CRON covers the other hours. If the shop
-// opens much earlier or closes much later, move all three, here and in wrangler.jsonc.
+// The two frequent jobs run from 07:00 to 23:59 in Lagos (06:00 to 22:59 UTC): ready for an 08:00
+// opening, then late enough for the last orders' payments to settle (IN_FLIGHT_CAP_MINUTES). Run all
+// night, they would keep the Neon database awake, which is billed; NIGHT_CRON covers the other hours.
+// If the shop opens much earlier or closes much later, move all three, here and in wrangler.jsonc.
 
 /** Every 5 minutes by day: payments Paystack confirmed but we could not record, unpaid orders. */
-export const PAYMENTS_CRON = '*/5 8-22 * * *';
+export const PAYMENTS_CRON = '*/5 6-22 * * *';
 
 /** Every minute by day: emails waiting in the outbox. */
-export const NOTIFICATIONS_CRON = '* 8-22 * * *';
+export const NOTIFICATIONS_CRON = '* 6-22 * * *';
 
 /**
- * Once an hour overnight (00:35 to 08:35 in Lagos): both of the above, so nothing waits until
+ * Once an hour overnight (00:35 to 06:35 in Lagos): both of the above, so nothing waits until
  * morning. At :35 it follows DAILY_CRON while the database is still awake, and sends its report.
  */
-export const NIGHT_CRON = '35 0-7,23 * * *';
+export const NIGHT_CRON = '35 0-5,23 * * *';
 
 /** What a job may use besides the database. Built lazily: a job that needs none reads no secret. */
 export type JobDeps = {
