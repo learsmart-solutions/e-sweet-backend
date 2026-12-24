@@ -53,8 +53,8 @@ const createOrderRoute = createRoute({
     401: errorResponse('UNAUTHENTICATED'),
     403: errorResponse('PROFILE_INCOMPLETE, or FORBIDDEN (not sent from one of our origins).'),
     409: errorResponse(
-      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option ' +
-        '(field items.<i>.optionIds) is sold out or off the menu.',
+      'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option ' +
+        '(field items.<i>.optionIds) or a custom plate portion (field items.<i>.portionIds) is sold out or off the menu.',
     ),
     422: errorResponse(
       'VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field ' +
@@ -105,8 +105,8 @@ const createCounterOrderRoute = createRoute({
     ...counterErrors,
     409: errorResponse(
       'STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option ' +
-        '(field items.<i>.optionIds) or an extra portion (field items.<i>.extraPortionIds) is ' +
-        'sold out or off the menu.',
+        '(field items.<i>.optionIds), a custom plate portion (field items.<i>.portionIds) or an ' +
+        'extra portion (field items.<i>.extraPortionIds) is sold out or off the menu.',
     ),
     422: errorResponse(
       'VALIDATION_ERROR, INVALID_PHONE, IDEMPOTENCY_KEY_REUSED, or OPTIONS_INVALID (field ' +

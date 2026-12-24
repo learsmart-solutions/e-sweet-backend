@@ -17,6 +17,20 @@ export const CartLineSchema = z.object({
         'An id sent twice is two portions of it (2× Chicken): each portion is charged and counts ' +
         "toward its group's max. Left out, null or [] all mean no picks.",
     }),
+  portionIds: z
+    .array(z.uuid())
+    .min(1)
+    .max(10)
+    .nullish()
+    .openapi({
+      description:
+        'Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion ' +
+        '(an id sent twice is two portions). Only dishes with customPlate true, each at its ' +
+        'extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. ' +
+        'optionIds may come from any of the dishes. The line comes back named "Custom plate", ' +
+        'with the portions in options under groupLabel "Portion". One pack per plate. Left out or ' +
+        'null: an ordinary line.',
+    }),
   note: z.string().trim().max(140).nullish().openapi({
     description:
       'For the kitchen, about this plate only (e.g. "Less pepper"). Left out, null or blank: none.',
@@ -77,7 +91,9 @@ export const QuoteLineOptionSchema = z.object({
 export const QuoteLineSchema = z.object({
   menuItemId: z.uuid(),
   name: z.string(),
-  basePriceKobo: z.number().int().openapi({ description: "The dish's own price." }),
+  basePriceKobo: z.number().int().openapi({
+    description: "The dish's own price; 0 for a custom plate (its portions are options).",
+  }),
   options: z.array(QuoteLineOptionSchema).openapi({
     description: 'The picks, in the order the menu lists them.',
   }),

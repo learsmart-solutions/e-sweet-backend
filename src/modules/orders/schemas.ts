@@ -88,8 +88,8 @@ export const OrderItemSchema = z.object({
       z.object({
         id: z.uuid().openapi({
           description:
-            "The option's id, to put the same plate back in the bag. For a counter order's " +
-            '"Extra portion", the dish\'s menu item id.',
+            "The option's id, to put the same plate back in the bag. For a custom plate's " +
+            '"Portion" or a counter order\'s "Extra portion", the dish\'s menu item id.',
         }),
         groupLabel: z.string(),
         name: z.string(),
