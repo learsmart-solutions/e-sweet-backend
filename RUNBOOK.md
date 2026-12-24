@@ -62,7 +62,7 @@ Never run `npm run db:seed` on production: it loads the sample menu.
 npm run deploy:production
 ```
 
-It refuses to run while `env.production` holds a placeholder, or from anything but a clean `main` equal to `origin/main`. The output must name `e-sweet-api-production`, `APP_ENV ("production")` and the production Hyperdrive ID, and list three cron triggers.
+It refuses to run while `env.production` holds a placeholder, or from anything but a clean `main` equal to `origin/main`. The output must name `e-sweet-api-production`, `APP_ENV ("production")` and the production Hyperdrive ID, and list four cron triggers.
 
 **d. Check the Worker, then switch the sites.**
 

@@ -33,11 +33,23 @@ import { systemClock } from '../shared/time';
 
 /** Every day at 02:30 UTC (03:30 in Lagos), when the kitchen is closed. Also in wrangler.jsonc. */
 export const DAILY_CRON = '30 2 * * *';
-/** Every 5 minutes: payments Paystack confirmed but we could not record, and unpaid orders. */
-export const PAYMENTS_CRON = '*/5 * * * *';
 
-/** Every minute: emails waiting in the outbox. */
-export const NOTIFICATIONS_CRON = '* * * * *';
+// The two frequent jobs run from 09:00 to 23:59 in Lagos (08:00 to 22:59 UTC): opening hours, then
+// time for the last orders' payments to settle (IN_FLIGHT_CAP_MINUTES). Run all night, they would
+// keep the Neon database awake, which is billed; NIGHT_CRON covers the other hours. If the shop
+// opens much earlier or closes much later, move all three, here and in wrangler.jsonc.
+
+/** Every 5 minutes by day: payments Paystack confirmed but we could not record, unpaid orders. */
+export const PAYMENTS_CRON = '*/5 8-22 * * *';
+
+/** Every minute by day: emails waiting in the outbox. */
+export const NOTIFICATIONS_CRON = '* 8-22 * * *';
+
+/**
+ * Once an hour overnight (00:35 to 08:35 in Lagos): both of the above, so nothing waits until
+ * morning. At :35 it follows DAILY_CRON while the database is still awake, and sends its report.
+ */
+export const NIGHT_CRON = '35 0-7,23 * * *';
 
 /** What a job may use besides the database. Built lazily: a job that needs none reads no secret. */
 export type JobDeps = {
@@ -69,7 +81,32 @@ const ownerEmailsOrNone = (env: unknown): readonly string[] => {
 
 type Job = { name: string; run: (db: Db, deps: JobDeps) => Promise<number> };
 
-const JOBS: Record<string, readonly Job[]> = {
+const PAYMENT_JOBS: readonly Job[] = [
+  // Retry first: a stored, paid event must pay its order before the sweeper considers expiring it.
+  { name: 'retry_webhook_events', run: (db, deps) => retryWebhookEvents(db, deps.paystack()) },
+  { name: 'expire_unpaid_orders', run: (db, deps) => expireUnpaidOrders(db, deps.paystack()) },
+  // Backup for the daily run, which Cloudflare doesn't retry if it fails.
+  { name: 'queue_missed_owner_report', run: (db) => queueMissedOwnerReport(db, systemClock) },
+];
+
+const NOTIFICATION_JOBS: readonly Job[] = [
+  {
+    name: 'send_notifications',
+    run: (db, deps) => {
+      const { sender, alertEmail, ownerReportEmails, subjectTag } = deps.email();
+      return sendDueNotifications(db, sender, {
+        customerEmail: customerEmailOf,
+        alertEmail,
+        ownerReportEmails,
+        paymentOf: succeededPaymentOf,
+        subjectTag,
+      });
+    },
+  },
+];
+
+/** The jobs of each cron schedule. Every schedule wrangler.jsonc sets must be here. */
+export const JOBS: Record<string, readonly Job[]> = {
   [DAILY_CRON]: [
     { name: 'clean_up_sign_in_counters', run: cleanUpSignInCounters },
     { name: 'clean_up_customer_counters', run: cleanUpCustomerCounters },
@@ -78,31 +115,10 @@ const JOBS: Record<string, readonly Job[]> = {
     { name: 'clean_up_outbox', run: cleanUpOutbox },
     { name: 'queue_owner_daily_report', run: (db) => queueOwnerDailyReport(db, systemClock) },
   ],
-  [PAYMENTS_CRON]: [
-    // Retry first: a stored, paid event must pay its order before the sweeper considers expiring it.
-    { name: 'retry_webhook_events', run: (db, deps) => retryWebhookEvents(db, deps.paystack()) },
-    { name: 'expire_unpaid_orders', run: (db, deps) => expireUnpaidOrders(db, deps.paystack()) },
-    // Backup for the daily run above, which Cloudflare doesn't retry if it fails.
-    {
-      name: 'queue_missed_owner_report',
-      run: (db) => queueMissedOwnerReport(db, systemClock),
-    },
-  ],
-  [NOTIFICATIONS_CRON]: [
-    {
-      name: 'send_notifications',
-      run: (db, deps) => {
-        const { sender, alertEmail, ownerReportEmails, subjectTag } = deps.email();
-        return sendDueNotifications(db, sender, {
-          customerEmail: customerEmailOf,
-          alertEmail,
-          ownerReportEmails,
-          paymentOf: succeededPaymentOf,
-          subjectTag,
-        });
-      },
-    },
-  ],
+  [PAYMENTS_CRON]: PAYMENT_JOBS,
+  [NOTIFICATIONS_CRON]: NOTIFICATION_JOBS,
+  // Payments first, so an alert or email they queue goes out in the same run.
+  [NIGHT_CRON]: [...PAYMENT_JOBS, ...NOTIFICATION_JOBS],
 };
 
 /**

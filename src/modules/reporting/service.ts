@@ -173,7 +173,7 @@ export const queueOwnerDailyReport = async (db: Executor, clock: Clock): Promise
 const DAILY_RUN_MINUTES = 3 * 60 + 30;
 
 /**
- * Backup for the daily job, run every 5 minutes: Cloudflare doesn't retry a failed cron run, so
+ * Backup for the daily job, run with the payment jobs: Cloudflare doesn't retry a failed cron run, so
  * once it is past 03:30 in Lagos, yesterday's report is queued if it never was. Cheap when it was
  * (one lookup); the report's dedupe key makes a race with the daily job harmless. Returns 1 when
  * it queued the report.

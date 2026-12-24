@@ -36,9 +36,10 @@ Each module lives in `src/modules/<name>/` with the layers described in the READ
 | accounts, promotions, support | Empty placeholders for customer-account work (addresses, coupons, referrals, support reports). | none yet |
 
 Scheduled jobs (`src/jobs/scheduled.ts`; crons in `wrangler.jsonc`):
-- every minute: send due outbox messages;
-- every 5 minutes: retry stored Paystack webhooks, then expire unpaid orders (Verify first; transfers still in flight get up to 2 hours);
-- daily at 02:30 UTC (03:30 Lagos): delete old sign-in and rate-limit counters, expired email codes and reset tokens, old idempotency keys and sent outbox rows.
+- every minute, 09:00 to 23:59 Lagos: send due outbox messages;
+- every 5 minutes, 09:00 to 23:59 Lagos: retry stored Paystack webhooks, then expire unpaid orders (Verify first; transfers still in flight get up to 2 hours);
+- hourly overnight (00:35 to 08:35 Lagos): both of the above, so the Neon database can sleep in between. If the shop's hours change a lot, move these schedules too;
+- daily at 02:30 UTC (03:30 Lagos): queue the owner's daily report, and delete old sign-in and rate-limit counters, expired email codes and reset tokens, old idempotency keys and sent outbox rows.
 
 Every job is safe to run twice.
 
