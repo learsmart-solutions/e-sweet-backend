@@ -114,6 +114,14 @@ const groupOptions = (rows: readonly OptionRow[], today: string): Map<string, Op
  */
 const canBeFilled = (min: number, options: number): boolean => min === 0 || options > 0;
 
+/**
+ * Whether a dish can be a portion on a custom plate: once admins have set what one portion costs.
+ * Without a price (or at ₦0) it is sold only as its own plate.
+ */
+export const canBePortion = (
+  extraPortionPriceKobo: number | null,
+): extraPortionPriceKobo is number => extraPortionPriceKobo !== null && extraPortionPriceKobo > 0;
+
 /** A required group with no option left today (the last protein ran out). */
 const cannotBeFilled = (group: OptionGroup): boolean =>
   !canBeFilled(group.min, group.options.filter((option) => option.available).length);
@@ -145,6 +153,8 @@ export const buildMenu = (
       name: row.name,
       description: row.description,
       priceKobo: row.priceKobo,
+      extraPortionPriceKobo: row.extraPortionPriceKobo,
+      customPlate: canBePortion(row.extraPortionPriceKobo),
       badge: row.badge,
       category: row.categoryName,
       image: row.imageUrl,
@@ -250,6 +260,8 @@ const toAdminItem = (row: MenuItemRow, today: string): AdminMenuItem => ({
   name: row.name,
   description: row.description,
   priceKobo: row.priceKobo,
+  extraPortionPriceKobo: row.extraPortionPriceKobo,
+  customPlate: canBePortion(row.extraPortionPriceKobo),
   badge: row.badge,
   image: row.imageUrl,
   sortOrder: row.sortOrder,
@@ -276,6 +288,7 @@ const itemAudit = (row: MenuItemRow) => ({
   name: row.name,
   description: row.description,
   priceKobo: row.priceKobo,
+  extraPortionPriceKobo: row.extraPortionPriceKobo,
   badge: row.badge,
   image: row.imageUrl,
   sortOrder: row.sortOrder,
@@ -413,6 +426,7 @@ export const createMenuItem = (
         name: body.name,
         description: body.description,
         priceKobo: kobo(body.priceKobo),
+        extraPortionPriceKobo: body.extraPortionPriceKobo,
         badge: body.badge,
         imageUrl: body.image,
         sortOrder: body.sortOrder,

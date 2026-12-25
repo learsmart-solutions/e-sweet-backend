@@ -166,6 +166,87 @@ describe('POST /api/counter/orders', () => {
     expect(event).toEqual({ actor_kind: 'staff', actor_id: staffId.attendant });
   });
 
+  it('charges no pack for a line with its own, and an extra portion on the plate it is served on', async () => {
+    const order = await entered({
+      items: [
+        {
+          menuItemId: ID.jollof,
+          quantity: 1,
+          ownPack: true,
+          extraPortionIds: [ID.suya],
+          note: 'Own pack',
+        },
+        { menuItemId: ID.jollof, quantity: 1 },
+      ],
+    });
+    // (250000 + 300000) + 250000, and one pack for the second line only.
+    expect(order).toMatchObject({
+      packCount: 1,
+      totalKobo: 800000 + 40000,
+      items: [
+        {
+          unitPriceKobo: 550000,
+          note: 'Own pack',
+          options: [{ id: ID.suya, groupLabel: 'Extra portion', name: 'Suya', priceKobo: 300000 }],
+        },
+        { unitPriceKobo: 250000, options: [] },
+      ],
+    });
+  });
+
+  it('keeps a custom plate as one line, its portions at their portion price', async () => {
+    const setPrices = (jollof: number | null, suya: number | null) =>
+      conn.client.query(
+        'update menu_items set extra_portion_price_kobo = case id when $1 then $3::bigint else $4::bigint end where id in ($1, $2)',
+        [ID.jollof, ID.suya, jollof, suya],
+      );
+    const items = [
+      { menuItemId: ID.jollof, quantity: 1, portionIds: [ID.jollof, ID.suya, ID.suya] },
+    ];
+    expect((await enter('attendant', { ...pickupBody, items })).status).toBe(409);
+    await setPrices(60000, 120000);
+    try {
+      const order = await entered({ items });
+      const suya = { id: ID.suya, groupLabel: 'Portion', name: 'Suya', priceKobo: 120000 };
+      expect(order).toMatchObject({
+        packCount: 1,
+        totalKobo: 300000 + 40000,
+        items: [
+          {
+            name: 'Custom plate',
+            unitPriceKobo: 300000,
+            options: [{ id: ID.jollof, groupLabel: 'Portion', priceKobo: 60000 }, suya, suya],
+          },
+        ],
+      });
+    } finally {
+      await setPrices(null, null);
+    }
+  });
+
+  it("charges an extra portion at the dish's extra portion price once one is set", async () => {
+    const setPrice = (kobo: number | null) =>
+      conn.client.query('update menu_items set extra_portion_price_kobo = $2 where id = $1', [
+        ID.suya,
+        kobo,
+      ]);
+    await setPrice(100000);
+    try {
+      const order = await entered({
+        items: [
+          { menuItemId: ID.jollof, quantity: 1, extraPortionIds: [ID.suya] },
+          { menuItemId: ID.suya, quantity: 1 },
+        ],
+      });
+      // The extra is 100000; suya as its own plate still costs 300000.
+      expect(order).toMatchObject({
+        items: [{ unitPriceKobo: 350000 }, { unitPriceKobo: 300000 }],
+      });
+    } finally {
+      await setPrice(null);
+    }
+  });
+
   it('keeps a name and phone when given, the phone in +234 form, and refuses a bad phone', async () => {
     const named = await entered({ ...pickupBody, customerName: 'Tunde', phone: '08031234567' });
     expect(named).toMatchObject({ customerName: 'Tunde', phone: '+2348031234567' });

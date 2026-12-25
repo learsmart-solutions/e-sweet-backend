@@ -1,0 +1,2 @@
+ALTER TABLE "menu_items" ADD COLUMN "extra_portion_price_kobo" bigint;--> statement-breakpoint
+ALTER TABLE "menu_items" ADD CONSTRAINT "menu_items_extra_portion_price_nonneg" CHECK ("menu_items"."extra_portion_price_kobo" >= 0);

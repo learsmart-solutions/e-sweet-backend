@@ -1,4 +1,4 @@
-import { itemsForPricing } from '../catalog';
+import { canBePortion, itemsForPricing } from '../catalog';
 import { getStore } from '../settings';
 import { AppError } from '../../shared/errors';
 import { add, kobo, subtract, sum, times, type Kobo } from '../../shared/money';
@@ -31,6 +31,8 @@ export type PricingItem = {
   id: string;
   name: string;
   priceKobo: number;
+  /** One portion on another dish's plate; null: the same as priceKobo. */
+  extraPortionPriceKobo: number | null;
   needsPack: boolean;
   /** Lagos date (YYYY-MM-DD) it was marked sold out, or null. */
   soldOutOn: string | null;
@@ -67,6 +69,16 @@ const closedMessage = (store: PricingStore) =>
  * max (OPTIONS_INVALID, field items.<i>.optionIds); a pick sold out today is ITEM_UNAVAILABLE on
  * the same field. An option picked twice is two portions: both count toward the group's max and
  * both are charged. One plate costs the dish plus its picks.
+ *
+ * Custom plates: a line with portionIds is built from portions, each at its dish's extra portion
+ * price, with picks from any of those dishes' groups. No dish is charged at its full price, and the
+ * plate takes one pack if any dish on it needs one. A dish that is off the menu, sold out today or
+ * not offered by the portion is ITEM_UNAVAILABLE (field items.<i>.portionIds).
+ *
+ * Counter lines only: ownPack counts no pack for the line, and extraPortionIds puts portions of
+ * other dishes on the plate, each at that dish's extra portion price and in the same pack. An extra portion
+ * needs none of its dish's own picks; one off the menu or sold out today is ITEM_UNAVAILABLE
+ * (field items.<i>.extraPortionIds).
  */
 export const priceCart = (
   input: QuoteInput,
@@ -98,6 +110,7 @@ const priceLines = (
 
   const byId = new Map(facts.items.map((item) => [item.id, item]));
   const lines = input.items.map((line, index) => {
+    if (line.portionIds?.length) return customPlate(byId, line, line.portionIds, index, today);
     const item = byId.get(line.menuItemId);
     if (!item || !item.listed || item.soldOutOn === today) {
       throw new AppError('ITEM_UNAVAILABLE', {
@@ -108,7 +121,10 @@ const priceLines = (
       });
     }
     const basePrice = kobo(item.priceKobo);
-    const options = pickedOptions(item, line.optionIds ?? [], index, today);
+    const options = [
+      ...pickedOptions(item.name, item.optionGroups, line.optionIds ?? [], index, today),
+      ...extraPortions(byId, line.extraPortionIds ?? [], index, today),
+    ];
     const unitPrice = add(basePrice, sum(options.map((o) => kobo(o.priceKobo))));
     // An order line must cost something (order_items_price_chk): a ₦0 dish with ₦0 picks is a
     // menu mistake, refused here with a clear error rather than failing when the order is saved.
@@ -127,7 +143,7 @@ const priceLines = (
       unitPriceKobo: unitPrice as number,
       quantity: line.quantity,
       lineTotalKobo: times(unitPrice, line.quantity) as number,
-      needsPack: item.needsPack,
+      needsPack: item.needsPack && !line.ownPack,
     };
   });
 
@@ -163,24 +179,25 @@ const groupRule = (group: PricingGroup): string => {
 };
 
 /**
- * The line's picks, checked against its dish's groups and returned in the menu's order (groups as
+ * The line's picks, checked against the groups its plate offers and returned in the menu's order (groups as
  * the dish lists them, then options as the group does), with each pick's label, name and price. A
  * repeated pick is a further portion: it comes back once per portion, next to the first.
  */
 const pickedOptions = (
-  item: PricingItem,
+  plateName: string,
+  groups: readonly PricingGroup[],
   optionIds: readonly string[],
   index: number,
   today: string,
 ): Quote['lines'][number]['options'] => {
-  const offered = new Set(item.optionGroups.flatMap((g) => g.options.map((o) => o.id)));
+  const offered = new Set(groups.flatMap((g) => g.options.map((o) => o.id)));
   if (optionIds.some((id) => !offered.has(id))) {
-    throw optionsError(index, `One of the choices can't be added to ${item.name}. Pick again.`);
+    throw optionsError(index, `One of the choices can't be added to ${plateName}. Pick again.`);
   }
   const portions = new Map<string, number>();
   for (const id of optionIds) portions.set(id, (portions.get(id) ?? 0) + 1);
   const options: Quote['lines'][number]['options'] = [];
-  for (const group of item.optionGroups) {
+  for (const group of groups) {
     const inGroup = group.options.flatMap((o) =>
       Array.from({ length: portions.get(o.id) ?? 0 }, () => o),
     );
@@ -188,11 +205,11 @@ const pickedOptions = (
     if (soldOut) {
       throw new AppError('ITEM_UNAVAILABLE', {
         field: `items.${index}.optionIds`,
-        message: `${soldOut.name} is sold out today. Choose something else for ${item.name}.`,
+        message: `${soldOut.name} is sold out today. Choose something else for ${plateName}.`,
       });
     }
     if (inGroup.length < group.min || (group.max !== null && inGroup.length > group.max)) {
-      throw optionsError(index, `${groupRule(group)} for ${item.name}.`);
+      throw optionsError(index, `${groupRule(group)} for ${plateName}.`);
     }
     for (const option of inGroup) {
       options.push({
@@ -206,13 +223,109 @@ const pickedOptions = (
   return options;
 };
 
+/** The group label an extra portion is saved under, beside the plate's picks. */
+export const EXTRA_PORTION_LABEL = 'Extra portion';
+
+/** Portions of other dishes on this plate, one entry each, priced from the menu. */
+const extraPortions = (
+  byId: ReadonlyMap<string, PricingItem>,
+  ids: readonly string[],
+  index: number,
+  today: string,
+): Quote['lines'][number]['options'] =>
+  ids.map((id) => {
+    const extra = byId.get(id);
+    if (!extra || !extra.listed || extra.soldOutOn === today) {
+      throw new AppError('ITEM_UNAVAILABLE', {
+        field: `items.${index}.extraPortionIds`,
+        message: extra
+          ? `${extra.name} is not available right now. Remove the extra portion to continue.`
+          : 'An extra portion is no longer on the menu. Remove it to continue.',
+      });
+    }
+    return {
+      id: extra.id,
+      groupLabel: EXTRA_PORTION_LABEL,
+      name: extra.name,
+      priceKobo: extra.extraPortionPriceKobo ?? extra.priceKobo,
+    };
+  });
+
+/** The name a custom plate is ordered under, and the group label its portions are saved under. */
+export const CUSTOM_PLATE_NAME = 'Custom plate';
+export const PORTION_LABEL = 'Portion';
+
+/** A plate built from portions: see priceCart. Repeated portions come back next to each other. */
+const customPlate = (
+  byId: ReadonlyMap<string, PricingItem>,
+  line: QuoteInput['items'][number],
+  portionIds: readonly string[],
+  index: number,
+  today: string,
+): Quote['lines'][number] => {
+  const field = `items.${index}.portionIds`;
+  if (!portionIds.includes(line.menuItemId)) {
+    throw new AppError('VALIDATION_ERROR', {
+      field,
+      message: 'menuItemId must be one of the portions on the plate.',
+    });
+  }
+  const dishes = [...new Set(portionIds)].map((id) => {
+    const dish = byId.get(id);
+    const priceKobo = dish?.extraPortionPriceKobo ?? null;
+    if (!dish || !dish.listed || dish.soldOutOn === today || !canBePortion(priceKobo)) {
+      throw new AppError('ITEM_UNAVAILABLE', {
+        field,
+        message: dish
+          ? `${dish.name} is not available by the portion right now. Take it off the plate to continue.`
+          : 'A dish on your plate is no longer on the menu. Take it off to continue.',
+      });
+    }
+    return { dish, priceKobo };
+  });
+  const portions = dishes.flatMap(({ dish, priceKobo }) =>
+    portionIds
+      .filter((id) => id === dish.id)
+      .map(() => ({ id: dish.id, groupLabel: PORTION_LABEL, name: dish.name, priceKobo })),
+  );
+  // Dishes share groups (one Protein group on every rice dish), so each counts once. The
+  // menuItemId dish's groups come first, in its order.
+  const main = dishes.filter(({ dish }) => dish.id === line.menuItemId);
+  const groups = [
+    ...new Map(
+      [...main, ...dishes].flatMap(({ dish }) => dish.optionGroups).map((g) => [g.id, g]),
+    ).values(),
+  ];
+  const options = [
+    ...portions,
+    ...pickedOptions('your plate', groups, line.optionIds ?? [], index, today),
+    ...extraPortions(byId, line.extraPortionIds ?? [], index, today),
+  ];
+  const unitPrice = sum(options.map((o) => kobo(o.priceKobo)));
+  return {
+    menuItemId: line.menuItemId,
+    name: CUSTOM_PLATE_NAME,
+    basePriceKobo: 0,
+    options,
+    note: line.note?.trim() || null,
+    unitPriceKobo: unitPrice as number,
+    quantity: line.quantity,
+    lineTotalKobo: times(unitPrice, line.quantity) as number,
+    needsPack: dishes.some(({ dish }) => dish.needsPack) && !line.ownPack,
+  };
+};
+
 /** Reads the store settings and the menu items, then prices the bag. */
 export const quote = async (db: Executor, clock: Clock, input: QuoteInput): Promise<Quote> => {
   const now = clock.now();
   const store = await getStore(db, { now: () => now });
   const items = await itemsForPricing(
     db,
-    input.items.map((line) => line.menuItemId),
+    input.items.flatMap((line) => [
+      line.menuItemId,
+      ...(line.portionIds ?? []),
+      ...(line.extraPortionIds ?? []),
+    ]),
   );
   return priceCart(input, { items, store, today: lagosDate(now) });
 };

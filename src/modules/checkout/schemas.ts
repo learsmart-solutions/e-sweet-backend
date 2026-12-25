@@ -17,6 +17,20 @@ export const CartLineSchema = z.object({
         'An id sent twice is two portions of it (2× Chicken): each portion is charged and counts ' +
         "toward its group's max. Left out, null or [] all mean no picks.",
     }),
+  portionIds: z
+    .array(z.uuid())
+    .min(1)
+    .max(10)
+    .nullish()
+    .openapi({
+      description:
+        'Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion ' +
+        '(an id sent twice is two portions). Only dishes with customPlate true, each at its ' +
+        'extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. ' +
+        'optionIds may come from any of the dishes. The line comes back named "Custom plate", ' +
+        'with the portions in options under groupLabel "Portion". One pack per plate. Left out or ' +
+        'null: an ordinary line.',
+    }),
   note: z.string().trim().max(140).nullish().openapi({
     description:
       'For the kitchen, about this plate only (e.g. "Less pepper"). Left out, null or blank: none.',
@@ -30,13 +44,42 @@ export const CartLineSchema = z.object({
 export const CartLinesSchema = z.array(CartLineSchema).min(1).max(30);
 
 /**
+ * A line entered at the counter: a cart line, plus what only staff can say. Web orders don't take
+ * these fields, so a customer can't drop their own pack charge.
+ */
+export const CounterLineSchema = CartLineSchema.extend({
+  ownPack: z
+    .boolean()
+    .nullish()
+    .openapi({
+      description:
+        'True when the customer brought their own pack: no pack is counted or charged for this ' +
+        'line. Left out, null or false: packs as usual.',
+    }),
+  extraPortionIds: z
+    .array(z.uuid())
+    .max(10)
+    .nullish()
+    .openapi({
+      description:
+        'Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ' +
+        "ids. Each is charged at that dish's extra portion price (its own price if none is set) and adds no pack; an id sent twice is two " +
+        'portions. They come back in options, with groupLabel "Extra portion".',
+    }),
+});
+export type CounterLine = z.infer<typeof CounterLineSchema>;
+
+export const CounterLinesSchema = z.array(CounterLineSchema).min(1).max(30);
+
+/**
  * What the bag holds. Prices, fees and totals are never read from the client: any such field
  * sent here is ignored, and the server prices the bag from its own menu and settings.
  */
 export const QuoteBody = z
   .object({ fulfilmentType: FulfilmentTypeSchema, items: CartLinesSchema })
   .openapi('QuoteRequest');
-export type QuoteInput = z.infer<typeof QuoteBody>;
+/** A bag to price: a customer's, or one entered at the counter. */
+export type QuoteInput = Omit<z.infer<typeof QuoteBody>, 'items'> & { items: CounterLine[] };
 
 export const QuoteLineOptionSchema = z.object({
   id: z.uuid(),
@@ -48,7 +91,9 @@ export const QuoteLineOptionSchema = z.object({
 export const QuoteLineSchema = z.object({
   menuItemId: z.uuid(),
   name: z.string(),
-  basePriceKobo: z.number().int().openapi({ description: "The dish's own price." }),
+  basePriceKobo: z.number().int().openapi({
+    description: "The dish's own price; 0 for a custom plate (its portions are options).",
+  }),
   options: z.array(QuoteLineOptionSchema).openapi({
     description: 'The picks, in the order the menu lists them.',
   }),

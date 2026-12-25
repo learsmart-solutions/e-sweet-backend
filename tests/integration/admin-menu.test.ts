@@ -245,6 +245,39 @@ describe('menu items', () => {
     });
   });
 
+  it('sets and clears an extra portion price, shows it on the public menu, and records it', async () => {
+    const { id } = await itemBySlug('jollof-rice');
+    const patch = (extraPortionPriceKobo: unknown) =>
+      client.call('PATCH', `/admin/menu-items/${id}`, {
+        cookie: adminCookie,
+        body: { extraPortionPriceKobo },
+      });
+    const onMenu = async () => {
+      const menu = (await (await client.call('GET', '/menu')).json()) as {
+        categories: { items: { id: string; extraPortionPriceKobo: number | null }[] }[];
+      };
+      return menu.categories.flatMap((c) => c.items).find((i) => i.id === id)!
+        .extraPortionPriceKobo;
+    };
+    expect(await onMenu()).toBeNull();
+
+    const res = await patch(120000);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      item: { extraPortionPriceKobo: 120000, customPlate: true },
+    });
+    expect(await onMenu()).toBe(120000);
+    const rows = await auditRows(id);
+    expect(rows.at(-1)).toMatchObject({
+      before: expect.objectContaining({ extraPortionPriceKobo: null }),
+      after: expect.objectContaining({ extraPortionPriceKobo: 120000 }),
+    });
+
+    expect((await patch(-1)).status).toBe(422);
+    expect((await patch(null)).status).toBe(200);
+    expect(await onMenu()).toBeNull();
+  });
+
   it('refuses a needsPack that is not true or false', async () => {
     const { id } = await itemBySlug('jollof-rice');
     const res = await client.call('PATCH', `/admin/menu-items/${id}`, {

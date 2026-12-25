@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from '../../shared/errors';
-import { CartLinesSchema, type QuoteInput } from './schemas';
+import { CartLinesSchema, CounterLinesSchema, type QuoteInput } from './schemas';
 import { priceCart, type PricingGroup, type PricingItem, type PricingStore } from './service';
 
 const TODAY = '2026-12-07';
@@ -13,6 +13,7 @@ const items: PricingItem[] = [
     id: JOLLOF,
     name: 'Party jollof rice',
     priceKobo: 250000,
+    extraPortionPriceKobo: null,
     needsPack: true,
     soldOutOn: null,
     listed: true,
@@ -22,6 +23,7 @@ const items: PricingItem[] = [
     id: COKE,
     name: 'Coke',
     priceKobo: 50000,
+    extraPortionPriceKobo: null,
     needsPack: false,
     soldOutOn: null,
     listed: true,
@@ -31,6 +33,7 @@ const items: PricingItem[] = [
     id: SUYA,
     name: 'Suya',
     priceKobo: 300000,
+    extraPortionPriceKobo: null,
     needsPack: true,
     soldOutOn: null,
     listed: true,
@@ -263,6 +266,7 @@ const plate = (groups: PricingGroup[] = [protein, sides]): PricingItem => ({
   id: PLATE,
   name: 'Jollof plate',
   priceKobo: 250000,
+  extraPortionPriceKobo: null,
   needsPack: true,
   soldOutOn: null,
   listed: true,
@@ -480,6 +484,194 @@ describe('priceCart: a plate that would cost nothing', () => {
       { items: [...items, free] },
     );
     expect(quote.lines[0]!.unitPriceKobo).toBe(50000);
+  });
+});
+
+describe('counter lines: own pack and extra portions', () => {
+  const at = (line: object, facts: Parameters<typeof price>[1] = {}) =>
+    price(
+      { fulfilmentType: 'pickup', items: [{ menuItemId: JOLLOF, quantity: 1, ...line }] },
+      facts,
+    );
+
+  it('counts no pack for a line whose customer brought their own, and packs the rest', () => {
+    const quote = price({
+      fulfilmentType: 'pickup',
+      items: [
+        { menuItemId: JOLLOF, quantity: 2, ownPack: true },
+        { menuItemId: SUYA, quantity: 1 },
+      ],
+    });
+    expect(quote.lines.map((l) => l.needsPack)).toEqual([false, true]);
+    expect(quote).toMatchObject({ packCount: 1, packFeeKobo: 40000, totalKobo: 840000 });
+  });
+
+  it('packs as usual when ownPack is false, and never adds one to a drink', () => {
+    expect(at({ ownPack: false }).packCount).toBe(1);
+    expect(at({ menuItemId: COKE, ownPack: false }).packCount).toBe(0);
+  });
+
+  it("charges each extra portion at its dish's price, in the same pack", () => {
+    const quote = at({ extraPortionIds: [SUYA, SUYA], quantity: 2 });
+    const suya = { id: SUYA, groupLabel: 'Extra portion', name: 'Suya', priceKobo: 300000 };
+    expect(quote.lines[0]).toMatchObject({
+      basePriceKobo: 250000,
+      options: [suya, suya],
+      unitPriceKobo: 850000,
+      lineTotalKobo: 1700000,
+    });
+    expect(quote.packCount).toBe(2);
+  });
+
+  it('uses the extra portion price when one is set, and only for the extra', () => {
+    const menu = items.map((i) => (i.id === SUYA ? { ...i, extraPortionPriceKobo: 100000 } : i));
+    expect(at({ extraPortionIds: [SUYA] }, { items: menu }).lines[0]!.unitPriceKobo).toBe(350000);
+    expect(at({ menuItemId: SUYA }, { items: menu }).lines[0]!.unitPriceKobo).toBe(300000);
+    const free = items.map((i) => (i.id === SUYA ? { ...i, extraPortionPriceKobo: 0 } : i));
+    expect(at({ extraPortionIds: [SUYA] }, { items: free }).lines[0]!.unitPriceKobo).toBe(250000);
+  });
+
+  it("needs none of the extra dish's own required picks", () => {
+    const protein: PricingGroup = {
+      id: '44444444-4444-4444-8444-444444444444',
+      label: 'Protein',
+      min: 1,
+      max: 1,
+      options: [],
+    };
+    const menu = items.map((i) => (i.id === SUYA ? { ...i, optionGroups: [protein] } : i));
+    expect(at({ extraPortionIds: [SUYA] }, { items: menu }).lines[0]!.options).toHaveLength(1);
+  });
+
+  it('refuses an extra portion that is sold out today, archived or unknown', () => {
+    const withSuya = (over: Partial<PricingItem>) =>
+      items.map((i) => (i.id === SUYA ? { ...i, ...over } : i));
+    for (const menu of [
+      withSuya({ soldOutOn: TODAY }),
+      withSuya({ listed: false }),
+      items.filter((i) => i.id !== SUYA),
+    ]) {
+      const error = errorFrom(() => at({ extraPortionIds: [SUYA] }, { items: menu }));
+      expect(error.code).toBe('ITEM_UNAVAILABLE');
+      expect(error.field).toBe('items.0.extraPortionIds');
+    }
+  });
+
+  it('is read from counter lines only: a web cart line drops both fields', () => {
+    const lines = [{ menuItemId: JOLLOF, quantity: 1, ownPack: true, extraPortionIds: [SUYA] }];
+    expect(CounterLinesSchema.parse(lines)).toEqual(lines);
+    expect(CartLinesSchema.parse(lines)).toEqual([{ menuItemId: JOLLOF, quantity: 1 }]);
+  });
+});
+
+describe('priceCart: custom plates', () => {
+  const SPAG = '55555555-5555-4555-8555-555555555555';
+  // Jollof (₦600 a portion) with Protein and Sides, spaghetti (₦1,700) sharing Sides, suya with no
+  // portion price.
+  const optional = { ...protein, min: 0, max: null };
+  const jollof: PricingItem = { ...plate([optional, sides]), extraPortionPriceKobo: 60000 };
+  const spag: PricingItem = {
+    ...plate([sides]),
+    id: SPAG,
+    name: 'Spaghetti',
+    priceKobo: 350000,
+    extraPortionPriceKobo: 170000,
+  };
+  const built = (
+    over: Partial<QuoteInput['items'][number]> = {},
+    menu = [...items, jollof, spag],
+  ) =>
+    price(
+      {
+        fulfilmentType: 'pickup',
+        items: [{ menuItemId: PLATE, quantity: 1, portionIds: [PLATE, SPAG, SPAG], ...over }],
+      },
+      { items: menu },
+    );
+  const portion = (id: string, name: string, priceKobo: number) => ({
+    id,
+    groupLabel: 'Portion',
+    name,
+    priceKobo,
+  });
+
+  it('charges every portion at its portion price, picks on top, in one pack', () => {
+    const quote = built({ portionIds: [SPAG, PLATE, SPAG], optionIds: [TURKEY, TURKEY, DODO] });
+    expect(quote.lines[0]).toMatchObject({
+      menuItemId: PLATE,
+      name: 'Custom plate',
+      basePriceKobo: 0,
+      unitPriceKobo: 60000 + 2 * 170000 + 2 * 50000 + 50000,
+      needsPack: true,
+    });
+    expect(quote.lines[0]!.options.map((o) => o.name)).toEqual([
+      'Spaghetti',
+      'Spaghetti',
+      'Jollof plate',
+      'Turkey',
+      'Turkey',
+      'Dodo',
+    ]);
+    expect(quote.lines[0]!.options[0]).toEqual(portion(SPAG, 'Spaghetti', 170000));
+    expect(quote).toMatchObject({ packCount: 1, packFeeKobo: 40000 });
+  });
+
+  it('packs per plate, and none when the counter says the customer brought one', () => {
+    expect(built({ quantity: 2 })).toMatchObject({ packCount: 2, subtotalKobo: 800000 });
+    expect(built({ ownPack: true }).packCount).toBe(0);
+  });
+
+  it('leaves an ordinary line of the same dish at its full price', () => {
+    for (const portionIds of [undefined, null]) {
+      expect(built({ portionIds }).lines[0]).toMatchObject({
+        name: 'Jollof plate',
+        unitPriceKobo: 250000,
+      });
+    }
+  });
+
+  it('counts a group two dishes share once, and keeps its limits', () => {
+    expect(built({ optionIds: [DODO, MOIN, EGG] }).lines[0]!.unitPriceKobo).toBe(580000);
+    const tooMany = errorFrom(() => built({ optionIds: [DODO, MOIN, EGG, SLAW] }));
+    expect(tooMany).toMatchObject({ code: 'OPTIONS_INVALID', field: 'items.0.optionIds' });
+    // Spaghetti alone offers no protein.
+    const wrong = errorFrom(() =>
+      built({ menuItemId: SPAG, portionIds: [SPAG], optionIds: [TURKEY] }),
+    );
+    expect(wrong.code).toBe('OPTIONS_INVALID');
+  });
+
+  it('refuses a dish that is sold out, off the menu, unknown or has no portion price', () => {
+    const withSpag = (over: Partial<PricingItem>) => [...items, jollof, { ...spag, ...over }];
+    for (const menu of [
+      withSpag({ soldOutOn: TODAY }),
+      withSpag({ listed: false }),
+      withSpag({ extraPortionPriceKobo: null }),
+      withSpag({ extraPortionPriceKobo: 0 }),
+      [...items, jollof],
+    ]) {
+      expect(errorFrom(() => built({}, menu))).toMatchObject({
+        code: 'ITEM_UNAVAILABLE',
+        field: 'items.0.portionIds',
+      });
+    }
+  });
+
+  it('refuses a menuItemId that is not on the plate', () => {
+    expect(errorFrom(() => built({ menuItemId: JOLLOF }))).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      field: 'items.0.portionIds',
+    });
+  });
+
+  it('is read from web and counter lines alike, 1 to 10 portions', () => {
+    const line = (n: number) => [
+      { menuItemId: PLATE, quantity: 1, portionIds: Array.from({ length: n }, () => PLATE) },
+    ];
+    expect(CartLinesSchema.parse(line(2))).toEqual(line(2));
+    expect(CounterLinesSchema.parse(line(10))).toEqual(line(10));
+    expect(CartLinesSchema.safeParse(line(0)).success).toBe(false);
+    expect(CartLinesSchema.safeParse(line(11)).success).toBe(false);
   });
 });
 

@@ -12,6 +12,9 @@ import { keyedHash } from '../common/tokens';
 
 export const CUSTOMER_SESSION_COOKIE = '__Host-esweet_session';
 export const CUSTOMER_SESSION_DAYS = 30;
+/** Held by the browser that signed up (or knows the password): the emailed code needs it. */
+export const SIGNUP_COOKIE = '__Host-esweet_signup';
+export const SIGNUP_COOKIE_SECONDS = 24 * 60 * 60;
 export const CODE_MINUTES = 10;
 export const CODE_TRIES = 3;
 

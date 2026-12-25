@@ -23,6 +23,8 @@ export const ORIGIN = 'https://esweet.test';
 /** A preview deployment's origin: writes work there only from that same origin. */
 export const PREVIEW_ORIGIN = 'https://pr-42.esweet-web.pages.dev';
 export const CUSTOMER_COOKIE = '__Host-esweet_session';
+/** Set by sign-up: only the browser holding it can finish that sign-up. */
+export const SIGNUP_COOKIE = '__Host-esweet_signup';
 export const PASSWORD = 'Jollof#2026';
 export const NEW_PASSWORD = 'Suya#Night9';
 export const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60;
@@ -101,6 +103,10 @@ type CallOptions = {
   rawBody?: string;
 };
 
+/**
+ * One customer's browser: it keeps the sign-up cookie it was last given and sends it back when
+ * entering the code. Two clients are two browsers.
+ */
 export const customerClient = (
   deps: { email: FakeEmail; google: FakeGoogle; clock?: Clock; paystack?: PaystackGateway },
   envOverrides: Record<string, string> = {},
@@ -153,16 +159,28 @@ export const customerClient = (
     return res;
   };
 
+  let signupCookie: string | undefined;
+  const keepSignupCookie = async (pending: Promise<Response>) => {
+    const res = await pending;
+    const line = res.headers.getSetCookie().find((c) => c.startsWith(`${SIGNUP_COOKIE}=`));
+    if (line) signupCookie = line.split(';')[0];
+    return res;
+  };
+
   return {
     call,
     signup: (email: string, password = PASSWORD, options: CallOptions = {}) =>
-      call('POST', '/auth/signup', { ...options, body: { email, password } }),
+      keepSignupCookie(call('POST', '/auth/signup', { ...options, body: { email, password } })),
     verifyEmail: (email: string, code: string, options: CallOptions = {}) =>
-      call('POST', '/auth/verify-email', { ...options, body: { email, code } }),
+      call('POST', '/auth/verify-email', {
+        cookie: signupCookie,
+        ...options,
+        body: { email, code },
+      }),
     resendCode: (email: string, options: CallOptions = {}) =>
       call('POST', '/auth/resend-code', { ...options, body: { email } }),
     login: (email: string, password = PASSWORD, options: CallOptions = {}) =>
-      call('POST', '/auth/login', { ...options, body: { email, password } }),
+      keepSignupCookie(call('POST', '/auth/login', { ...options, body: { email, password } })),
     google: (idToken: string, options: CallOptions = {}) =>
       call('POST', '/auth/google', { ...options, body: { idToken } }),
     forgotPassword: (email: string, options: CallOptions = {}) =>

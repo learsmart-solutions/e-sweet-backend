@@ -1,6 +1,7 @@
 // Public surface of the catalog module. Other modules import only from this file.
 export { adminMenuRoutes, menuRoutes } from './routes';
 export {
+  canBePortion,
   clearSoldOut,
   createCategory,
   createMenuItem,

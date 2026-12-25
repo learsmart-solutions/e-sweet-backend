@@ -53,6 +53,7 @@
                   "CODE_INVALID",
                   "CODE_EXPIRED",
                   "CODE_LOCKED",
+                  "SIGN_UP_AGAIN",
                   "RESET_TOKEN_INVALID",
                   "PHONE_TAKEN",
                   "INVALID_PHONE",
@@ -167,6 +168,14 @@
             "type": "integer",
             "description": "Integer kobo: ₦1,500 is 150000."
           },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "description": "One portion on another dish's plate, or on a custom plate. Null: the same as priceKobo."
+          },
+          "customPlate": {
+            "type": "boolean",
+            "description": "True when the dish can be a portion on a custom plate (portionIds on an order line), at its extraPortionPriceKobo: once that price is set and above 0."
+          },
           "badge": { "type": ["string", "null"] },
           "category": {
             "type": "string",
@@ -189,6 +198,8 @@
           "name",
           "description",
           "priceKobo",
+          "extraPortionPriceKobo",
+          "customPlate",
           "badge",
           "category",
           "image",
@@ -388,6 +399,17 @@
           "name": { "type": "string" },
           "description": { "type": "string" },
           "priceKobo": { "type": "integer" },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
+            "example": 250000
+          },
+          "customPlate": {
+            "type": "boolean",
+            "description": "True when the dish can be a portion on a custom plate (portionIds on an order line), at its extraPortionPriceKobo: once that price is set and above 0."
+          },
           "badge": { "type": ["string", "null"] },
           "image": { "type": ["string", "null"] },
           "sortOrder": { "type": "integer" },
@@ -408,6 +430,8 @@
           "name",
           "description",
           "priceKobo",
+          "extraPortionPriceKobo",
+          "customPlate",
           "badge",
           "image",
           "sortOrder",
@@ -465,6 +489,14 @@
             "description": "Integer kobo: ₦1,500 is 150000.",
             "example": 250000
           },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000000,
+            "default": null,
+            "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
+            "example": 250000
+          },
           "badge": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -504,6 +536,13 @@
             "minimum": 0,
             "maximum": 10000000000,
             "description": "Integer kobo: ₦1,500 is 150000.",
+            "example": 250000
+          },
+          "extraPortionPriceKobo": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000000,
+            "description": "What one portion costs when it is added to another dish's plate at the counter, in kobo. Null: the same as the dish's own price.",
             "example": 250000
           },
           "badge": {
@@ -1177,7 +1216,7 @@
                 "name": { "type": "string" },
                 "basePriceKobo": {
                   "type": "integer",
-                  "description": "The dish's own price."
+                  "description": "The dish's own price; 0 for a custom plate (its portions are options)."
                 },
                 "options": {
                   "type": "array",
@@ -1256,6 +1295,13 @@
                   "maxItems": 10,
                   "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
+                "portionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                },
                 "note": {
                   "type": ["string", "null"],
                   "maxLength": 140,
@@ -1325,7 +1371,7 @@
                       "id": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "The option's id, to put the same plate back in the bag."
+                        "description": "The option's id, to put the same plate back in the bag. For a custom plate's \"Portion\" or a counter order's \"Extra portion\", the dish's menu item id."
                       },
                       "groupLabel": { "type": "string" },
                       "name": { "type": "string" },
@@ -1440,6 +1486,13 @@
                   "maxItems": 10,
                   "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
+                "portionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                },
                 "note": {
                   "type": ["string", "null"],
                   "maxLength": 140,
@@ -1533,10 +1586,27 @@
                   "maxItems": 10,
                   "description": "Picked options (from the dish's optionGroups), checked against each group's min and max. An id sent twice is two portions of it (2× Chicken): each portion is charged and counts toward its group's max. Left out, null or [] all mean no picks."
                 },
+                "portionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                },
                 "note": {
                   "type": ["string", "null"],
                   "maxLength": 140,
                   "description": "For the kitchen, about this plate only (e.g. \"Less pepper\"). Left out, null or blank: none."
+                },
+                "ownPack": {
+                  "type": ["boolean", "null"],
+                  "description": "True when the customer brought their own pack: no pack is counted or charged for this line. Left out, null or false: packs as usual."
+                },
+                "extraPortionIds": {
+                  "type": ["array", "null"],
+                  "items": { "type": "string", "format": "uuid" },
+                  "maxItems": 10,
+                  "description": "Other dishes served on this plate (jollof rice with a portion of spaghetti), as menu item ids. Each is charged at that dish's extra portion price (its own price if none is set) and adds no pack; an id sent twice is two portions. They come back in options, with groupLabel \"Extra portion\"."
                 }
               },
               "required": ["menuItemId", "quantity"]
@@ -3761,6 +3831,7 @@
       "post": {
         "tags": ["Customer sign-in"],
         "summary": "Create an email and password account and email a 6-digit code (no session yet)",
+        "description": "Also sets a 24-hour httpOnly cookie that verify-email needs, so only the browser that signed up can finish. Signing up again replaces an unverified account and its cookie.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3825,6 +3896,7 @@
       "post": {
         "tags": ["Customer sign-in"],
         "summary": "Enter the emailed code: verifies the email and signs in",
+        "description": "Needs the cookie set by signup, or by a login with the right password (EMAIL_NOT_VERIFIED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -3843,7 +3915,7 @@
             }
           },
           "400": {
-            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries).",
+            "description": "CODE_INVALID, CODE_EXPIRED or CODE_LOCKED (after 3 wrong tries). SIGN_UP_AGAIN: this browser did not start the current sign-up for this email; go back to sign-up.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4004,7 +4076,7 @@
             }
           },
           "403": {
-            "description": "EMAIL_NOT_VERIFIED (right password), or FORBIDDEN (origin).",
+            "description": "EMAIL_NOT_VERIFIED (right password; sets the cookie verify-email needs), or FORBIDDEN (origin).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4583,7 +4655,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds) or a custom plate portion (field items.<i>.portionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4662,7 +4734,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds) or a custom plate portion (field items.<i>.portionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -4813,7 +4885,7 @@
             }
           },
           "409": {
-            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId) or a picked option (field items.<i>.optionIds) is sold out or off the menu.",
+            "description": "STORE_CLOSED, or ITEM_UNAVAILABLE: the dish (field items.<i>.menuItemId), a picked option (field items.<i>.optionIds), a custom plate portion (field items.<i>.portionIds) or an extra portion (field items.<i>.extraPortionIds) is sold out or off the menu.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

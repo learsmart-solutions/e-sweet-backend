@@ -12,6 +12,7 @@ const row = (over: Partial<MenuRow>): MenuRow => ({
   name: 'Jollof',
   description: '',
   priceKobo: 250000,
+  extraPortionPriceKobo: null,
   badge: null,
   imageUrl: null,
   soldOutOn: null,
@@ -50,6 +51,14 @@ describe('buildMenu', () => {
       ['tomorrow', false],
       ['never', false],
     ]);
+  });
+
+  it('offers a dish for custom plates only once a portion has a price above 0', () => {
+    const menu = buildMenu(
+      [null, 0, 60000].map((extraPortionPriceKobo) => row({ extraPortionPriceKobo })),
+      '2026-12-05',
+    );
+    expect(menu.categories[0]!.items.map((i) => i.customPlate)).toEqual([false, false, true]);
   });
 
   it('returns no categories for an empty menu', () => {

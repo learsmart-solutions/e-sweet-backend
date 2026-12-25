@@ -107,6 +107,30 @@ const enforce = async (db: Db, checks: WindowCheck[]): Promise<void> => {
   if (waits.length > 0) throw new AppError('RATE_LIMITED', { retryAfter: Math.max(...waits) });
 };
 
+/**
+ * What the sign-up cookie holds: an HMAC of the unverified account's id. Signing up again makes a
+ * new account with a new id, so a token stands for one account and the password chosen with it.
+ */
+const signupTokenFor = async (secret: string, userId: string): Promise<string> =>
+  keyedHash(await deriveSecret(secret, 'customer-signup'), userId);
+
+/** Hands the route a sign-up token to set as a cookie, also when the request then fails. */
+export type GiveSignupToken = (token: string) => void;
+
+/** SIGN_UP_AGAIN unless the token is for this account; an unknown email gets the same answer. */
+const requireSignupToken = async (
+  secret: string,
+  account: { id: string } | undefined,
+  token: string | undefined,
+): Promise<void> => {
+  // Hashed before comparing, so timing says nothing about the expected token.
+  const matches =
+    account !== undefined &&
+    token !== undefined &&
+    (await hashToken(token)) === (await hashToken(await signupTokenFor(secret, account.id)));
+  if (!matches) throw new AppError('SIGN_UP_AGAIN');
+};
+
 /** At most 5 per email and 20 per IP an hour, for each of sign-up, resend and forgot-password. */
 const hourlyCaps = (db: Db, action: CodeAction, keys: { email: string; ip: string }) =>
   enforce(db, [
@@ -200,6 +224,8 @@ const codeSent = (status: 'verification_required' | 'code_sent') => ({
  * Google only. Login and POST /auth/start also say whether an email is registered; the hourly caps
  * stop bulk checking.
  * Signing up again for an email nobody verified replaces that account, password included.
+ * giveToken gets the token this browser needs to finish, before the email is sent: if sending
+ * fails, a resent code still works.
  * email and password must already be validated (SignupBody).
  */
 export const signUp = async (
@@ -207,6 +233,7 @@ export const signUp = async (
   req: RequestFacts,
   sender: EmailSender,
   input: { email: string; password: string },
+  giveToken: GiveSignupToken,
 ) => {
   const keys = await counterKeys(ctx.secret, input.email, req.ip);
   await hourlyCaps(ctx.db, 'signup', keys);
@@ -220,13 +247,13 @@ export const signUp = async (
 
   // Hash before the transaction opens: it is the slow part and touches no rows.
   const passwordHash = await hashPassword(input.password);
-  await withTx(
+  const created = await withTx(
     ctx.db,
     async (tx) => {
       const locked = await lockAccountByEmail(tx, input.email);
       if (locked?.emailVerified) throw new AppError('EMAIL_TAKEN', { field: 'email' });
       if (locked) await deleteUnverifiedAccount(tx, locked.id, input.email);
-      await insertCustomerWithPassword(tx, {
+      return insertCustomerWithPassword(tx, {
         email: input.email,
         passwordHash,
         referralCode: newReferralCode(),
@@ -234,6 +261,7 @@ export const signUp = async (
     },
     { constraints: { users_email_key: { code: 'EMAIL_TAKEN', field: 'email' } } },
   );
+  giveToken(await signupTokenFor(ctx.secret, created.id));
 
   await issueAndSendCode(ctx, sender, {
     email: input.email,
@@ -270,7 +298,8 @@ export const resendCode = async (
 /**
  * First the IP cap: at most 30 code checks an hour per IP network, verify and reset together, so
  * one IP can't guess three times at many addresses. Over it, RATE_LIMITED before the email's tries
- * are touched, so the owner's code is neither tried nor cancelled.
+ * are touched, so the owner's code is neither tried nor cancelled. The same goes for allowed, which
+ * throws if this request may not try the code at all.
  * Then counts this try before the code is checked, so tries sent at once each count: the 4th and
  * later are CODE_LOCKED without a check, and a wrong 3rd try cancels the code. Better Auth's own
  * check is atomic, so the right code sent twice at once works once.
@@ -280,6 +309,7 @@ const checkCode = async <T>(
   req: RequestFacts,
   input: { email: string; purpose: EmailCodePurpose },
   check: () => Promise<T>,
+  allowed?: () => Promise<void>,
 ): Promise<T> => {
   const keys = await counterKeys(ctx.secret, input.email, req.ip);
   await enforce(ctx.db, [
@@ -290,6 +320,7 @@ const checkCode = async <T>(
       windowSeconds: HOUR,
     },
   ]);
+  await allowed?.();
   const emailKey = keys.email;
   const tries = await countInWindow(ctx.db, triesCheck(input.purpose, emailKey));
   const lock = async () => {
@@ -312,23 +343,52 @@ const checkCode = async <T>(
   }
 };
 
-/** The right code verifies the email and signs in (30-day cookie). */
+/**
+ * The right code verifies the email and signs in (30-day cookie). The code proves who owns the
+ * email, not who chose the password, so it also needs the token this account's sign-up (or a login
+ * with its password) gave: without it SIGN_UP_AGAIN, whatever the code, and no try is used.
+ */
 export const verifyEmail = async (
   ctx: CustomerContext,
   req: RequestFacts,
-  input: { email: string; code: string },
+  input: { email: string; code: string; signupToken: string | undefined },
 ): Promise<{ userId: string; setCookies: string[] }> => {
-  const auth = await authFor(ctx);
   const { headers, response } = await checkCode(
     ctx,
     req,
-    { ...input, purpose: 'verify_email' },
-    () =>
-      auth.api.verifyEmailOTP({
-        body: { email: input.email, otp: input.code },
-        headers: req.headers,
-        returnHeaders: true,
-      }),
+    { email: input.email, purpose: 'verify_email' },
+    async () => {
+      // Checked again with the account locked, so a sign-up at the same moment can't swap the
+      // account between the code being accepted and the email being marked verified.
+      const outcome = await withTx(ctx.db, async (tx) => {
+        await requireSignupToken(
+          ctx.secret,
+          await lockAccountByEmail(tx, input.email),
+          input.signupToken,
+        );
+        const auth = await authFor({ ...ctx, db: tx });
+        try {
+          const verified = await auth.api.verifyEmailOTP({
+            body: { email: input.email, otp: input.code },
+            headers: req.headers,
+            returnHeaders: true,
+          });
+          return { verified };
+        } catch (error) {
+          // A refused code is an answer, not a failure: commit what Better Auth recorded.
+          if (isAPIError(error)) return { refused: error };
+          throw error;
+        }
+      });
+      if (outcome.refused) throw outcome.refused;
+      return outcome.verified;
+    },
+    async () =>
+      requireSignupToken(
+        ctx.secret,
+        await findAccountByEmail(ctx.db, input.email),
+        input.signupToken,
+      ),
   );
   return { userId: response.user.id, setCookies: headers.getSetCookie() };
 };
@@ -340,12 +400,13 @@ export const verifyEmail = async (
  * IP are checked, each counted before the password is (a refused request adds nothing, so the
  * window slides and the account owner gets back in). Unknown email and wrong password get the
  * same answer; a Google-only account gets USE_GOOGLE; the right password on an unverified email
- * gets EMAIL_NOT_VERIFIED.
+ * gets EMAIL_NOT_VERIFIED, and giveToken the token to finish that sign-up from this browser.
  */
 export const logIn = async (
   ctx: CustomerContext,
   req: RequestFacts,
   input: { email: string; password: string },
+  giveToken: GiveSignupToken,
 ): Promise<{ userId: string; setCookies: string[] }> => {
   const keys = await counterKeys(ctx.secret, input.email, req.ip);
   const reservation = await withTx(ctx.db, (tx) => reserveLoginAttempt(tx, keys));
@@ -371,7 +432,12 @@ export const logIn = async (
     // The body also carries the session token: dropped here, it travels only in the cookie.
     return { userId: response.user.id, setCookies: headers.getSetCookie() };
   } catch (error) {
-    if (isAPIError(error) && error.statusCode === 403) throw new AppError('EMAIL_NOT_VERIFIED');
+    if (isAPIError(error) && error.statusCode === 403) {
+      // The id read before the password check: if the account was replaced since, this token is
+      // for the old one and finishes nothing.
+      if (existing) giveToken(await signupTokenFor(ctx.secret, existing.id));
+      throw new AppError('EMAIL_NOT_VERIFIED');
+    }
     if (isAPIError(error) && error.statusCode === 401) {
       logger.warn({ event: 'customer_sign_in_failed', errorCode: 'INVALID_CREDENTIALS' });
       throw new AppError('INVALID_CREDENTIALS');
