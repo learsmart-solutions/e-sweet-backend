@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { connect, type Connection } from './harness';
 import {
   CUSTOMER_COOKIE,
+  SIGNUP_COOKIE,
   FakeEmail,
   FakeGoogle,
   NEW_PASSWORD,
@@ -73,6 +74,8 @@ const completeCustomer = async (c: CustomerClient = client) => {
 };
 const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
 
+const cookieNames = (res: Response) => res.headers.getSetCookie().map((c) => c.split('=')[0]);
+
 describe('sign-up', () => {
   it('creates an unverified account, emails a 6-digit code and sets no session', async () => {
     const address = newEmail();
@@ -84,7 +87,8 @@ describe('sign-up', () => {
       status: 'verification_required',
       resendAvailableInSeconds: 45,
     });
-    expect(res.headers.getSetCookie()).toEqual([]);
+    // Only the cookie that lets this browser enter the code: no session.
+    expect(cookieNames(res)).toEqual([SIGNUP_COOKIE]);
     expect(email.lastCode(address)).toMatch(/^\d{6}$/);
     expect(email.sentTo(address)[0]!.expiresInMinutes).toBe(10);
     expect(
@@ -300,10 +304,10 @@ describe('verifying the email', () => {
     expect(again.headers.getSetCookie()).toEqual([]);
   });
 
-  it('a code for an unknown email is CODE_INVALID (no hint that the email is unknown)', async () => {
+  it('a code for an unknown email is SIGN_UP_AGAIN, as for a sign-up from another browser', async () => {
     const res = await client.verifyEmail(newEmail(), '123456');
     expect(res.status).toBe(400);
-    expect((await errorOf(res)).code).toBe('CODE_INVALID');
+    expect((await errorOf(res)).code).toBe('SIGN_UP_AGAIN');
   });
 
   it('a code that is not 6 digits is a VALIDATION_ERROR on code', async () => {
@@ -536,7 +540,8 @@ describe('login', () => {
 
     expect(right.status).toBe(403);
     expect((await errorOf(right)).code).toBe('EMAIL_NOT_VERIFIED');
-    expect(right.headers.getSetCookie()).toEqual([]);
+    expect(cookieNames(right)).toEqual([SIGNUP_COOKIE]);
+    expect(cookieNames(wrong)).toEqual([]);
     expect(wrong.status).toBe(401);
   });
 
@@ -1520,7 +1525,8 @@ describe('nothing personal or secret reaches the logs', () => {
     const logs = await captureLogs(async () => {
       const address = newEmail();
       secrets.push(address, PASSWORD, NEW_PASSWORD);
-      await client.signup(address);
+      const signedUp = await client.signup(address);
+      secrets.push(signedUp.headers.getSetCookie()[0]!.split(';')[0]!.split('=')[1]!);
       const code = email.lastCode(address);
       secrets.push(code);
       await client.verifyEmail(address, wrongCode(code));
