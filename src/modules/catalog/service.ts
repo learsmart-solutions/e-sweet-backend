@@ -36,8 +36,13 @@ import {
 import {
   insertCategory,
   insertMenuItem,
+  countLiveOptions,
+  groupIsOnADish,
+  findMenuOptionBySlug,
+  findOptionGroupBySlug,
   insertMenuOption,
   insertOptionGroup,
+  liveOptionNamed,
   listItemGroupIds,
   listOptionGroupsForAdmin,
   lockMenuOption,
@@ -103,6 +108,13 @@ const groupOptions = (rows: readonly OptionRow[], today: string): Map<string, Op
 };
 
 /**
+ * Whether a group with this many options to choose from can be filled. A pick can repeat (2×
+ * Chicken), and max is never below min, so one option is enough for any min: only a required
+ * group with none can't be.
+ */
+const canBeFilled = (min: number, options: number): boolean => min === 0 || options > 0;
+
+/**
  * Whether a dish can be a portion on a custom plate: once admins have set what one portion costs.
  * Without a price (or at ₦0) it is sold only as its own plate.
  */
@@ -110,9 +122,9 @@ export const canBePortion = (
   extraPortionPriceKobo: number | null,
 ): extraPortionPriceKobo is number => extraPortionPriceKobo !== null && extraPortionPriceKobo > 0;
 
-/** A required group (min > 0) with fewer options left today than it requires can't be filled. */
+/** A required group with no option left today (the last protein ran out). */
 const cannotBeFilled = (group: OptionGroup): boolean =>
-  group.options.filter((option) => option.available).length < group.min;
+  !canBeFilled(group.min, group.options.filter((option) => option.available).length);
 
 /**
  * Groups rows (already in display order) into categories. An item is sold out today when its date
@@ -595,6 +607,30 @@ const adminGroups = async (
 const adminGroup = async (db: Executor, today: string, id: string) =>
   (await adminGroups(db, today, [id]))[0]!;
 
+/** The fields of `changes` that differ from `row`; empty when the request changes nothing. */
+const differing = <T extends object>(row: T, changes: Partial<T>): Partial<T> =>
+  Object.fromEntries(
+    Object.entries(changes).filter(([key, value]) => row[key as keyof T] !== value),
+  ) as Partial<T>;
+
+/** A name or slug already used by an archived row: the owner most likely wants it back. */
+const archivedTaken = (what: 'group' | 'option', field: string) =>
+  new AppError('CONFLICT', {
+    field,
+    message: `An archived ${what} already has that name. Restore it instead of adding it again.`,
+  });
+
+/** A change that would leave a required group with no option, so its dishes couldn't be ordered. */
+const noOptionsLeft = (label: string, field?: string) =>
+  new AppError('CONFLICT', {
+    ...(field === undefined ? {} : { field }),
+    message: `${label} is required, so it needs at least one option (not archived) first.`,
+  });
+
+/** How many live options the group has. */
+const liveOptions = async (tx: Tx, groupId: string): Promise<number> =>
+  (await countLiveOptions(tx, [groupId])).get(groupId) ?? 0;
+
 const lockGroupOr404 = async (tx: Tx, id: string): Promise<OptionGroupRow> => {
   const row = await lockOptionGroup(tx, id);
   if (!row) throw new AppError('NOT_FOUND');
@@ -621,8 +657,12 @@ export const createOptionGroup = (
   return withTx(
     db,
     async (tx) => {
+      const slug = body.slug ?? slugify(body.label);
+      if ((await findOptionGroupBySlug(tx, slug))?.archivedAt) {
+        throw archivedTaken('group', body.slug === undefined ? 'label' : 'slug');
+      }
       const row = await insertOptionGroup(tx, {
-        slug: body.slug ?? slugify(body.label),
+        slug,
         label: body.label,
         minPicks: body.min,
         maxPicks: body.max,
@@ -664,7 +704,12 @@ export const updateOptionGroup = (
         message: 'The most picks cannot be fewer than the picks required.',
       });
     }
-    const row = await updateOptionGroupRow(tx, id, changes);
+    if (min > before.minPicks && !canBeFilled(min, await liveOptions(tx, id))) {
+      throw noOptionsLeft(before.label, 'min');
+    }
+    const changed = differing(before, changes);
+    if (Object.keys(changed).length === 0) return adminGroup(tx, todayIn(options), id);
+    const row = await updateOptionGroupRow(tx, id, changed);
     await recordMenuChange(tx, {
       actor,
       action: 'option_group.updated',
@@ -677,7 +722,10 @@ export const updateOptionGroup = (
   });
 };
 
-/** An archived group leaves every dish it is on (and stops being required); restoring brings it back. */
+/**
+ * An archived group leaves every dish it is on (and stops being required); restoring brings it
+ * back, so a required group on a dish is restored only while it has an option.
+ */
 export const setOptionGroupArchived = (
   db: Executor,
   actor: AuditActor,
@@ -688,6 +736,13 @@ export const setOptionGroupArchived = (
   withTx(db, async (tx) => {
     const before = await lockGroupOr404(tx, id);
     if ((before.archivedAt !== null) !== archived) {
+      if (
+        !archived &&
+        !canBeFilled(before.minPicks, await liveOptions(tx, id)) &&
+        (await groupIsOnADish(tx, id))
+      ) {
+        throw noOptionsLeft(before.label);
+      }
       const row = await updateOptionGroupRow(tx, id, {
         archivedAt: archived ? (options.clock ?? systemClock).now() : null,
       });
@@ -718,9 +773,19 @@ export const createMenuOption = (
       if (group.archivedAt !== null) {
         throw new AppError('CONFLICT', { message: 'That group is archived. Restore it first.' });
       }
+      const slug = body.slug ?? slugify(body.name);
+      if ((await findMenuOptionBySlug(tx, groupId, slug))?.archivedAt) {
+        throw archivedTaken('option', body.slug === undefined ? 'name' : 'slug');
+      }
+      if (await liveOptionNamed(tx, groupId, body.name)) {
+        throw new AppError('CONFLICT', {
+          field: 'name',
+          message: 'Another option in this group has that name.',
+        });
+      }
       const row = await insertMenuOption(tx, {
         groupId,
-        slug: body.slug ?? slugify(body.name),
+        slug,
         name: body.name,
         priceKobo: kobo(body.priceKobo),
         sortOrder: body.sortOrder,
@@ -745,12 +810,14 @@ const changeOption = (
   options: AdminOptions,
   action: string,
   decide: (row: MenuOptionRow, today: string) => MenuOptionChanges | null,
+  check?: (tx: Tx, row: MenuOptionRow) => Promise<void>,
 ): Promise<AdminMenuOption> =>
   withTx(db, async (tx) => {
     const today = todayIn(options);
     const before = await lockOptionOr404(tx, id);
     const changes = decide(before, today);
     if (changes === null) return toAdminOption(before, today);
+    await check?.(tx, before);
     const row = await updateMenuOptionRow(tx, id, changes);
     await recordMenuChange(tx, {
       actor,
@@ -763,7 +830,10 @@ const changeOption = (
     return toAdminOption(row, today);
   });
 
-/** Name, price or order. A new price applies to the next quote; placed orders keep theirs. */
+/**
+ * Name, price or order. A new price applies to the next quote; placed orders keep theirs. A name
+ * another live option in the group has is refused; a request that changes nothing records nothing.
+ */
 export const updateMenuOption = (
   db: Executor,
   actor: AuditActor,
@@ -772,10 +842,53 @@ export const updateMenuOption = (
   options: AdminOptions = {},
 ): Promise<AdminMenuOption> => {
   const { priceKobo, ...rest } = MenuOptionPatchBody.parse(input);
-  return changeOption(db, actor, id, options, 'menu_option.updated', () => ({
+  const changes: MenuOptionChanges = {
     ...rest,
     ...(priceKobo === undefined ? {} : { priceKobo: kobo(priceKobo) }),
-  }));
+  };
+  return withTx(db, async (tx) => {
+    const today = todayIn(options);
+    const before = await lockOptionOr404(tx, id);
+    const changed = differing(before, changes);
+    if (Object.keys(changed).length === 0) return toAdminOption(before, today);
+    if (
+      changed.name !== undefined &&
+      (await liveOptionNamed(tx, before.groupId, changed.name, id))
+    ) {
+      throw new AppError('CONFLICT', {
+        field: 'name',
+        message: 'Another option in this group has that name.',
+      });
+    }
+    const row = await updateMenuOptionRow(tx, id, changed);
+    await recordMenuChange(tx, {
+      actor,
+      action: 'menu_option.updated',
+      entity: { type: 'menu_option', id },
+      before: optionAudit(before),
+      after: optionAudit(row),
+      requestId: options.requestId,
+    });
+    return toAdminOption(row, today);
+  });
+};
+
+/**
+ * Refuses archiving the last live option of a required group that is live and on a dish. The group
+ * is locked, so two admins archiving its last two options are taken one at a time.
+ */
+const keepGroupFillable = async (tx: Tx, option: MenuOptionRow): Promise<void> => {
+  const group = await lockGroupOr404(tx, option.groupId);
+  if (group.archivedAt !== null) return;
+  // The option is still live here: archiving it leaves one fewer.
+  if (canBeFilled(group.minPicks, (await liveOptions(tx, group.id)) - 1)) return;
+  if (await groupIsOnADish(tx, group.id)) {
+    throw new AppError('CONFLICT', {
+      message:
+        `${option.name} is the last option in ${group.label}, which a dish requires. Add another ` +
+        `option first, or make ${group.label} optional.`,
+    });
+  }
 };
 
 export const setMenuOptionArchived = (
@@ -795,6 +908,7 @@ export const setMenuOptionArchived = (
       (row.archivedAt !== null) === archived
         ? null
         : { archivedAt: archived ? (options.clock ?? systemClock).now() : null },
+    archived ? keepGroupFillable : undefined,
   );
 
 /** Sold out for the rest of today (Lagos), like a dish. */
@@ -838,12 +952,20 @@ export const setMenuItemOptionGroups = (
     if (found.length !== groupIds.length) {
       throw new AppError('NOT_FOUND', { field: 'groupIds', message: 'No such option group.' });
     }
-    if (found.some((group) => group.archivedAt !== null && !before.includes(group.id))) {
+    const added = found.filter((group) => !before.includes(group.id));
+    if (added.some((group) => group.archivedAt !== null)) {
       throw new AppError('CONFLICT', {
         field: 'groupIds',
         message: 'That group is archived. Restore it first.',
       });
     }
+    // A required group with no option would make the dish impossible to order.
+    const live = await countLiveOptions(
+      tx,
+      added.map((group) => group.id),
+    );
+    const unfillable = added.find((group) => !canBeFilled(group.minPicks, live.get(group.id) ?? 0));
+    if (unfillable) throw noOptionsLeft(unfillable.label, 'groupIds');
     const unchanged =
       before.length === groupIds.length && before.every((id, i) => id === groupIds[i]);
     if (!unchanged) {

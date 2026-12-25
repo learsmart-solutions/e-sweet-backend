@@ -162,12 +162,12 @@ describe('buildMenu with plate options', () => {
       expect(itemsOf([option({ optionId: null, optionName: null })])[0]!.soldOutToday).toBe(true);
     });
 
-    it('fewer options left than the group requires: the dish is sold out', () => {
+    it('one option left in a group that needs 2: on sale, since a pick can repeat (2× Chicken)', () => {
       const item = itemsOf([
         option({ minPicks: 2, maxPicks: 2 }),
         option({ minPicks: 2, maxPicks: 2, optionId: 'o-turkey', soldOutOn: TODAY }),
       ])[0]!;
-      expect(item.soldOutToday).toBe(true);
+      expect(item.soldOutToday).toBe(false);
     });
 
     it('one protein left: the dish is on sale', () => {
