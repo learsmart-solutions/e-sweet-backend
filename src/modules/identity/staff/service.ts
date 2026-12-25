@@ -8,8 +8,6 @@ import { withTx, type Executor } from '../../../shared/tx';
 import { createStaffAuth } from './auth';
 import { hashPassword } from '../common/password';
 import {
-  SIGN_IN_LIMITS,
-  countSignInAttempt,
   deleteExpiredSignInWindows,
   deleteSession,
   findStaffNames,
@@ -17,6 +15,7 @@ import {
   lockUsableInvite,
   markInviteAccepted,
   forgiveSignIn,
+  reserveSignInAttempt,
   insertInvite,
   insertStaffWithPassword,
   revokeOpenInvite,
@@ -44,9 +43,11 @@ const toStaff = (user: { id: string; name: string; email: string; role?: unknown
 /** HMACs under a key derived for the counters; IPv6 is counted per /64. */
 const counterKeys = async (secret: string, email: string, ip: string) => {
   const key = await deriveSecret(secret, 'sign-in-counters');
+  const network = rateLimitNetwork(ip);
   return {
     email: await keyedHash(key, `email:${email}`),
-    ip: await keyedHash(key, `ip:${rateLimitNetwork(ip)}`),
+    ip: await keyedHash(key, `ip:${network}`),
+    pair: await keyedHash(key, `pair:${network}|${email}`),
   };
 };
 
@@ -60,8 +61,7 @@ export const signIn = async (
   input: { email: string; password: string; ip: string; headers: Headers },
 ): Promise<{ staff: Staff; setCookies: string[] }> => {
   const keys = await counterKeys(ctx.secret, input.email, input.ip);
-  const attempts = await countSignInAttempt(ctx.db, keys);
-  if (attempts.email > SIGN_IN_LIMITS.email || attempts.ip > SIGN_IN_LIMITS.ip) {
+  if (!(await reserveSignInAttempt(ctx.db, keys))) {
     logger.warn({ event: 'staff_sign_in_rate_limited', errorCode: 'RATE_LIMITED' });
     throw new AppError('RATE_LIMITED');
   }

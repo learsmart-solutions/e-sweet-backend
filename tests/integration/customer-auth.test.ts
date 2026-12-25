@@ -577,18 +577,20 @@ describe('login', () => {
   });
 });
 
-// The login throttle is a sliding window of 15 minutes: at most 10 failed passwords per email and
-// 20 per IP (IPv6 per /64) in any 15 minutes. It is not a lockout: each failure stops counting 15
-// minutes after it happened, so a victim gets back in as soon as the window has slid past.
-// Failures are counted before the password is checked; a success clears that email's failures.
-describe('login throttle (sliding 15-minute window, 10 per email, 20 per IP)', () => {
+// The login throttle is a sliding window of 15 minutes (a network is an IP, or an IPv6 /64):
+// at most 10 failed passwords per email from one network, 20 per network across emails, and 100
+// per email across all networks. A stranger's wrong passwords block only the stranger; the last
+// limit slows guessing spread over many networks. Each failure stops counting 15 minutes after it
+// happened. Failures are counted before the password is checked; a success clears that email's
+// failures on that network.
+describe('login throttle (sliding 15-minute window, 10 per email and network, 20 per network, 100 per email)', () => {
   const failTimes = async (address: string, times: number, ip?: string) => {
     for (let i = 0; i < times; i++) {
       expect((await client.login(address, WRONG, { ip })).status).toBe(401);
     }
   };
 
-  it('the 11th try for an email inside 15 minutes is refused, even with the right password', async () => {
+  it('the 11th try for an email from one network inside 15 minutes is refused, even with the right password', async () => {
     const { email: address } = await verifiedCustomer(client, email);
     await failTimes(address, 10);
 
@@ -602,7 +604,67 @@ describe('login throttle (sliding 15-minute window, 10 per email, 20 per IP)', (
     expect(wait).toBeLessThanOrEqual(15 * 60);
   });
 
-  it('the victim signs in once the window has slid past the failures', async () => {
+  it('wrong passwords from another network do not lock the customer out, however many it sends', async () => {
+    const { email: address } = await verifiedCustomer(client, email);
+    await failTimes(address, 10, '198.51.100.66');
+    // Refused tries must not add up to the limit across networks.
+    for (let i = 0; i < 100; i++) {
+      expect((await client.login(address, WRONG, { ip: '198.51.100.66' })).status).toBe(429);
+    }
+
+    expect((await client.login(address, PASSWORD, { ip: '203.0.113.7' })).status).toBe(200);
+    // The customer signing in gives the other network no more guesses.
+    expect((await client.login(address, WRONG, { ip: '198.51.100.66' })).status).toBe(429);
+  });
+
+  // 100 real password hashes: longer than the default timeout on a slow machine.
+  it(
+    'guessing one email from many networks at once gets no more than 100 password checks; a reset lets the customer in',
+    { timeout: 240_000 },
+    async () => {
+      const { email: address } = await verifiedCustomer(client, email);
+      const networks = Array.from({ length: 11 }, (_, i) => `198.51.100.${100 + i}`);
+
+      const statuses: number[] = [];
+      for (let round = 0; round < 10; round++) {
+        const answers = await Promise.all(
+          networks.map((ip) => client.login(address, WRONG, { ip })),
+        );
+        statuses.push(...answers.map((res) => res.status));
+      }
+
+      expect(statuses.filter((s) => s === 401)).toHaveLength(100);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(10);
+      const refused = await client.login(address, PASSWORD, { ip: '203.0.113.7' });
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0);
+
+      // The emailed code proves who owns the account, so the reset clears the way for its owner.
+      await client.forgotPassword(address, { ip: '203.0.113.7' });
+      const reset = await client.resetPassword(
+        address,
+        email.lastCode(address, 'reset_password'),
+        NEW_PASSWORD,
+        { ip: '203.0.113.7' },
+      );
+      expect(reset.status).toBe(200);
+      expect((await client.login(address, NEW_PASSWORD, { ip: '203.0.113.7' })).status).toBe(200);
+    },
+  );
+
+  it('a password reset lets a customer blocked by their own mistakes back in, on the same network', async () => {
+    const { email: address } = await verifiedCustomer(client, email);
+    await failTimes(address, 10);
+    expect((await client.login(address)).status).toBe(429);
+
+    await client.forgotPassword(address);
+    const reset = await client.resetPassword(address, email.lastCode(address, 'reset_password'));
+
+    expect(reset.status).toBe(200);
+    expect((await client.login(address, NEW_PASSWORD)).status).toBe(200);
+  });
+
+  it('the customer signs in once the window has slid past the failures', async () => {
     const { email: address } = await verifiedCustomer(client, email);
     await failTimes(address, 10);
     expect((await client.login(address)).status).toBe(429);
@@ -649,7 +711,7 @@ describe('login throttle (sliding 15-minute window, 10 per email, 20 per IP)', (
     expect((await client.login(address, PASSWORD, { ip: '198.51.100.20' })).status).toBe(200);
   });
 
-  it('a success clears that email’s failures', async () => {
+  it('a success clears that email’s failures on that network', async () => {
     const { email: address } = await verifiedCustomer(client, email);
     await failTimes(address, 9);
     expect((await client.login(address)).status).toBe(200);

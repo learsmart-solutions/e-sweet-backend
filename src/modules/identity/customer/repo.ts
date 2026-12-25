@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Executor, Tx } from '../../../shared/tx';
-import { userAccounts, users, userVerifications } from './tables';
+import { authAttempts, userAccounts, users, userVerifications } from './tables';
 
 // ---- Fixed windows (auth_rate_limits): code waits, hourly caps, code tries ---------------------
 
@@ -34,72 +34,91 @@ export const deleteWindow = async (exec: Executor, bucket: string, key: string):
 
 // ---- Sliding window (auth_attempts): customer sign-in -----------------------------------------
 
-export const LOGIN_LIMITS = { email: 10, ip: 20, windowMinutes: 15 } as const;
+/**
+ * Failures allowed in 15 minutes. pair: one email from one network, so a stranger's wrong passwords
+ * block only the stranger. ip: one network, across emails. email: one email across all networks,
+ * which slows guessing spread over many of them; high, because reaching it locks the owner out too.
+ */
+export const LOGIN_LIMITS = { pair: 10, ip: 20, email: 100, windowMinutes: 15 } as const;
+export const LOGIN_PAIR_BUCKET = 'customer_login_pair';
 export const LOGIN_EMAIL_BUCKET = 'customer_login_email';
 export const LOGIN_IP_BUCKET = 'customer_login_ip';
 const LOGIN_WINDOW = sql.raw(`interval '${LOGIN_LIMITS.windowMinutes} minutes'`);
 
+export type LoginKeys = { pair: string; email: string; ip: string };
+/** The attempt's own rows on the shared counters, given back if the sign-in succeeds. */
 export type LoginReservation =
-  { allowed: true; ipAttemptId: string } | { allowed: false; retryAfter: number };
+  { allowed: true; sharedAttemptIds: string[] } | { allowed: false; retryAfter: number };
 
 /**
- * Reserves one sign-in attempt for the email and the IP, before the password is checked. Refused
- * when the email already has 10, or the IP 20, attempts in the last 15 minutes; a refused request
- * adds nothing, so the window keeps sliding. Advisory locks on both keys serialise requests for
- * the same email or IP, so 25 sent at once still get exactly 10 password checks. Locks are taken
- * email first, then IP, always in that order (no deadlock).
+ * Reserves one sign-in attempt before the password is checked. Refused when any of the three
+ * counters is at its limit for the last 15 minutes; a refused request adds nothing, so the window
+ * keeps sliding and a blocked network can't use up the email's limit. Advisory locks on the email
+ * (which covers the pair) and the IP serialise requests for the same ones, so 25 sent at once
+ * still get exactly 10 password checks. Locks are taken email first, then IP, always in that order
+ * (no deadlock).
  */
-export const reserveLoginAttempt = (
-  tx: Tx,
-  keys: { email: string; ip: string },
-): Promise<LoginReservation> =>
-  (async () => {
-    const emailLock = `${LOGIN_EMAIL_BUCKET}:${keys.email}`;
-    const ipLock = `${LOGIN_IP_BUCKET}:${keys.ip}`;
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${emailLock}, 0))`);
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ipLock}, 0))`);
+export const reserveLoginAttempt = async (tx: Tx, keys: LoginKeys): Promise<LoginReservation> => {
+  const emailLock = `${LOGIN_EMAIL_BUCKET}:${keys.email}`;
+  const ipLock = `${LOGIN_IP_BUCKET}:${keys.ip}`;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${emailLock}, 0))`);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ipLock}, 0))`);
 
-    const { rows } = await tx.execute<{ bucket: string; count: number; retry_after: number }>(sql`
-      select bucket, count(*)::int as count,
-        greatest(1, ceil(extract(epoch from (min(attempted_at) + ${LOGIN_WINDOW} - now()))))::int
-          as retry_after
-        from auth_attempts
-       where ((bucket = ${LOGIN_EMAIL_BUCKET} and key = ${keys.email})
-           or (bucket = ${LOGIN_IP_BUCKET} and key = ${keys.ip}))
-         and attempted_at > now() - ${LOGIN_WINDOW}
-       group by bucket`);
-    const of = (bucket: string) => rows.find((row) => row.bucket === bucket);
-    const email = of(LOGIN_EMAIL_BUCKET);
-    const ip = of(LOGIN_IP_BUCKET);
-    const waits: number[] = [];
-    if (email && email.count >= LOGIN_LIMITS.email) waits.push(email.retry_after);
-    if (ip && ip.count >= LOGIN_LIMITS.ip) waits.push(ip.retry_after);
-    if (waits.length > 0) return { allowed: false, retryAfter: Math.max(...waits) };
+  const { rows } = await tx.execute<{ bucket: string; count: number; retry_after: number }>(sql`
+    select bucket, count(*)::int as count,
+      greatest(1, ceil(extract(epoch from (min(attempted_at) + ${LOGIN_WINDOW} - now()))))::int
+        as retry_after
+      from auth_attempts
+     where ((bucket = ${LOGIN_PAIR_BUCKET} and key = ${keys.pair})
+         or (bucket = ${LOGIN_EMAIL_BUCKET} and key = ${keys.email})
+         or (bucket = ${LOGIN_IP_BUCKET} and key = ${keys.ip}))
+       and attempted_at > now() - ${LOGIN_WINDOW}
+     group by bucket`);
+  const limits: Record<string, number> = {
+    [LOGIN_PAIR_BUCKET]: LOGIN_LIMITS.pair,
+    [LOGIN_EMAIL_BUCKET]: LOGIN_LIMITS.email,
+    [LOGIN_IP_BUCKET]: LOGIN_LIMITS.ip,
+  };
+  const waits = rows
+    .filter((row) => row.count >= limits[row.bucket]!)
+    .map((row) => row.retry_after);
+  if (waits.length > 0) return { allowed: false, retryAfter: Math.max(...waits) };
 
-    const inserted = await tx.execute<{ id: string; bucket: string }>(sql`
-      insert into auth_attempts (bucket, key)
-      values (${LOGIN_EMAIL_BUCKET}, ${keys.email}), (${LOGIN_IP_BUCKET}, ${keys.ip})
-      returning id, bucket`);
-    const ipRow = inserted.rows.find((row) => row.bucket === LOGIN_IP_BUCKET)!;
-    return { allowed: true, ipAttemptId: ipRow.id };
-  })();
-
-/** Forgets an email's failed sign-ins (after a password reset proved who owns it). */
-export const clearLoginFailures = async (exec: Executor, emailKey: string): Promise<void> => {
-  await exec.execute(
-    sql`delete from auth_attempts where bucket = ${LOGIN_EMAIL_BUCKET} and key = ${emailKey}`,
-  );
+  const inserted = await tx.execute<{ id: string; bucket: string }>(sql`
+    insert into auth_attempts (bucket, key)
+    values (${LOGIN_PAIR_BUCKET}, ${keys.pair}), (${LOGIN_EMAIL_BUCKET}, ${keys.email}),
+      (${LOGIN_IP_BUCKET}, ${keys.ip})
+    returning id, bucket`);
+  const shared = inserted.rows.filter((row) => row.bucket !== LOGIN_PAIR_BUCKET);
+  return { allowed: true, sharedAttemptIds: shared.map((row) => row.id) };
 };
 
-/** A successful sign-in clears the email's failures and gives back its own attempt on the IP. */
+/**
+ * After a password reset proved who owns the email: forgets its failures from this network, and
+ * its count across all networks. Other networks stay blocked.
+ */
+export const clearLoginFailures = async (
+  exec: Executor,
+  keys: Pick<LoginKeys, 'pair' | 'email'>,
+): Promise<void> => {
+  await exec.execute(sql`
+    delete from auth_attempts
+     where (bucket = ${LOGIN_PAIR_BUCKET} and key = ${keys.pair})
+        or (bucket = ${LOGIN_EMAIL_BUCKET} and key = ${keys.email})`);
+};
+
+/**
+ * A successful sign-in clears the email's failures from this network and gives back its own
+ * attempt on the shared counters. Failures from other networks keep counting.
+ */
 export const forgiveLogin = async (
   exec: Executor,
-  input: { emailKey: string; ipAttemptId: string },
+  input: { pairKey: string; sharedAttemptIds: string[] },
 ): Promise<void> => {
   await exec.execute(
-    sql`delete from auth_attempts where bucket = ${LOGIN_EMAIL_BUCKET} and key = ${input.emailKey}`,
+    sql`delete from auth_attempts where bucket = ${LOGIN_PAIR_BUCKET} and key = ${input.pairKey}`,
   );
-  await exec.execute(sql`delete from auth_attempts where id = ${input.ipAttemptId}`);
+  await exec.delete(authAttempts).where(inArray(authAttempts.id, input.sharedAttemptIds));
 };
 
 /**
