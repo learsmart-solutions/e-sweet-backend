@@ -24,9 +24,11 @@
   // production may wait for its domain.
   "vars": { "APP_ENV": "local" },
 
-  // Daily jobs (src/jobs/scheduled.ts, DAILY_CRON): 02:30 UTC = 03:30 Lagos. Inherited by every
+  // Scheduled jobs, in UTC (Lagos is one hour ahead); src/jobs/scheduled.ts says what each one runs
+  // and must list the same schedules (src/jobs/scheduled.test.ts checks). In order: daily, payments
+  // and emails by day, and both hourly overnight so the Neon database can sleep. Inherited by every
   // environment except staging, which sets its own.
-  "triggers": { "crons": ["30 2 * * *", "*/5 * * * *", "* * * * *"] },
+  "triggers": { "crons": ["30 2 * * *", "*/5 6-22 * * *", "* 6-22 * * *", "35 0-5,23 * * *"] },
 
   // Bindings are not inherited by environments, so each one names its own Hyperdrive config.
   // Each Hyperdrive config points at the Neon branch of the same name (see README).
@@ -45,10 +47,10 @@
       },
     },
     "staging": {
-      // The daily job only. The every-minute and 5-minute jobs keep the Neon database awake all
-      // month, which is billed. While they are off, staging sends no order emails or alerts,
-      // doesn't expire unpaid orders and doesn't retry failed webhooks: put back
-      // "*/5 * * * *" and "* * * * *" for a release test, and deploy.
+      // The daily job only. The payment and email jobs keep the Neon database awake, which
+      // is billed. While they are off, staging sends no order emails or alerts,
+      // doesn't expire unpaid orders and doesn't retry failed webhooks:
+      // for a release test, use the top-level list here, and deploy.
       "triggers": { "crons": ["30 2 * * *"] },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0ec8d028377749bbbb49ddd184a6ad75" }],
       "secrets": { "required": ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "PAYSTACK_SECRET_KEY"] },
