@@ -39,6 +39,8 @@ export const staffUsers = pgTable(
     emailVerified: boolean('email_verified').notNull().default(true),
     image: text('image'),
     role: text('role').$type<StaffRole>().notNull(),
+    /** Set: can't sign in and no session works. The row stays, for orders, reports and audit. */
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [

@@ -3,8 +3,24 @@ import { csrf } from '../../../http/csrf';
 import { createRouter, errorResponse, jsonBody } from '../../../http/openapi';
 import { SESSION_COOKIE } from './auth';
 import { requireRole, requireStaff, staffAuthContext } from './middleware';
-import { AcceptInviteBody, InviteBody, InviteResponse, SignInBody, StaffResponse } from './schemas';
-import { acceptInvite, createInvite, signIn, signOut } from './service';
+import {
+  AcceptInviteBody,
+  InviteBody,
+  InviteResponse,
+  MemberIdParam,
+  MemberListResponse,
+  MemberResponse,
+  SignInBody,
+  StaffResponse,
+} from './schemas';
+import {
+  acceptInvite,
+  createInvite,
+  listMembers,
+  setStaffActive,
+  signIn,
+  signOut,
+} from './service';
 
 const cookieAuth = [{ staffSession: [] }];
 
@@ -99,7 +115,47 @@ const acceptInviteRoute = createRoute({
   },
 });
 
-/** Staff sign-in, session and invite routes, under /api/staff. */
+const listMembersRoute = () =>
+  createRoute({
+    method: 'get',
+    path: '/members',
+    tags: ['Staff'],
+    summary: 'Admin: everyone who is or was staff, active first',
+    security: cookieAuth,
+    middleware: [requireStaff(), requireRole('admin')] as const,
+    responses: {
+      200: {
+        description: 'All staff members; active is false for a deactivated one.',
+        content: { 'application/json': { schema: MemberListResponse } },
+      },
+      401: errorResponse('UNAUTHENTICATED'),
+      403: errorResponse('FORBIDDEN: not an admin.'),
+    },
+  });
+
+const setActiveRoute = <P extends string>(path: P, summary: string, conflict: string) =>
+  createRoute({
+    method: 'post',
+    path,
+    tags: ['Staff'],
+    summary,
+    security: cookieAuth,
+    middleware: [requireStaff(), requireRole('admin')] as const,
+    request: { params: MemberIdParam },
+    responses: {
+      200: {
+        description: 'The staff member now (also when nothing had to change).',
+        content: { 'application/json': { schema: MemberResponse } },
+      },
+      401: errorResponse('UNAUTHENTICATED'),
+      403: errorResponse('FORBIDDEN: not an admin, or not sent from our own origin.'),
+      404: errorResponse('NOT_FOUND'),
+      409: errorResponse(conflict),
+      422: errorResponse('VALIDATION_ERROR: the id is not a UUID.'),
+    },
+  });
+
+/** Staff sign-in, session, member and invite routes, under /api/staff. */
 export const staffRoutes = () => {
   const routes = createRouter();
 
@@ -136,6 +192,42 @@ export const staffRoutes = () => {
   });
 
   routes.openapi(meRoute, (c) => c.json({ staff: c.var.staff! }, 200));
+
+  routes.openapi(listMembersRoute(), async (c) =>
+    c.json({ members: await listMembers(await c.var.getDb(), c.var.staff!) }, 200),
+  );
+
+  routes.openapi(
+    setActiveRoute(
+      '/members/{id}/deactivate',
+      'Admin: stop a staff member signing in, end their sessions and cancel invites they sent',
+      'CONFLICT: you cannot deactivate yourself.',
+    ),
+    async (c) => {
+      const member = await setStaffActive(await c.var.getDb(), c.var.staff!, {
+        id: c.req.valid('param').id,
+        active: false,
+        requestId: c.var.requestId,
+      });
+      return c.json({ member }, 200);
+    },
+  );
+
+  routes.openapi(
+    setActiveRoute(
+      '/members/{id}/reactivate',
+      'Admin: let a deactivated staff member sign in again, with the same role and password',
+      'CONFLICT',
+    ),
+    async (c) => {
+      const member = await setStaffActive(await c.var.getDb(), c.var.staff!, {
+        id: c.req.valid('param').id,
+        active: true,
+        requestId: c.var.requestId,
+      });
+      return c.json({ member }, 200);
+    },
+  );
 
   routes.openapi(createInviteRoute(), async (c) => {
     const { email, role } = c.req.valid('json');

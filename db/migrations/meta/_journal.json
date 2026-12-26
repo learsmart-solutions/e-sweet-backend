@@ -141,6 +141,13 @@
       "when": 1797991764266,
       "tag": "0019_extra_portion_price",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798026116862,
+      "tag": "0020_staff_deactivation",
+      "breakpoints": true
     }
   ]
 }

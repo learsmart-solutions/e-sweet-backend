@@ -4,12 +4,14 @@ import { record } from '../../audit';
 import type { Db } from '../../../shared/db';
 import { AppError } from '../../../shared/errors';
 import { logger } from '../../../shared/logger';
-import { withTx, type Executor } from '../../../shared/tx';
+import { withTx, type Executor, type Tx } from '../../../shared/tx';
 import { createStaffAuth } from './auth';
 import { hashPassword } from '../common/password';
 import {
   deleteExpiredSignInWindows,
   deleteSession,
+  deleteSessionsOf,
+  findMembers,
   findStaffNames,
   findUsableInvite,
   lockUsableInvite,
@@ -18,10 +20,15 @@ import {
   reserveSignInAttempt,
   insertInvite,
   insertStaffWithPassword,
+  isStaffActive,
+  lockMembers,
+  revokeInvitesSentBy,
   revokeOpenInvite,
   sessionActivity,
+  setMemberActive,
   staffEmailExists,
   touchSession,
+  type MemberRow,
 } from './repo';
 import { emailSchema, passwordSchema } from '../common/schemas';
 import { rateLimitNetwork } from '../common/network';
@@ -54,7 +61,8 @@ const counterKeys = async (secret: string, email: string, ip: string) => {
 /**
  * Email and password sign-in. Unknown email and wrong password get the same answer. Every attempt
  * is counted before the password is checked (so concurrent requests can't slip past the limit),
- * and a blocked attempt costs no hash CPU. email must already be normalised (emailSchema).
+ * and a blocked attempt costs no hash CPU. A deactivated member's right password gets the same
+ * answer as a wrong one. email must already be normalised (emailSchema).
  */
 export const signIn = async (
   ctx: AuthContext,
@@ -73,6 +81,12 @@ export const signIn = async (
       headers: input.headers,
       returnHeaders: true,
     });
+    // After the password check, so the answer takes as long as for anyone else.
+    if (!(await isStaffActive(ctx.db, response.user.id))) {
+      await deleteSessionsOf(ctx.db, response.user.id);
+      logger.warn({ event: 'staff_sign_in_failed', errorCode: 'INVALID_CREDENTIALS' });
+      throw new AppError('INVALID_CREDENTIALS');
+    }
     await forgiveSignIn(ctx.db, keys);
     // The response also carries the session token: it is dropped here and travels only in the
     // httpOnly cookie.
@@ -96,7 +110,7 @@ export const signOut = async (ctx: AuthContext, headers: Headers): Promise<strin
 
 /**
  * The staff member behind the session cookie, or null: no cookie, a bad signature, past the 12 h
- * end, or idle for more than an hour (then the session is deleted).
+ * end, idle for more than an hour or deactivated (for these two the session is deleted).
  */
 export const authenticate = async (ctx: AuthContext, headers: Headers): Promise<Staff | null> => {
   const auth = createStaffAuth(ctx.db, ctx);
@@ -157,6 +171,83 @@ export const createAdmin = async (db: Db, input: NewAdmin): Promise<{ id: string
   );
 };
 
+// ---- Staff members ---------------------------------------------------------------------------
+
+/** A current or former staff member, as the admin sees them. */
+export type Member = MemberRow;
+
+const auditActor = (actor: Staff) => ({ type: 'staff', id: actor.id, role: actor.role }) as const;
+
+/**
+ * Locks the acting admin (and anyone else named) and checks they are still active: they may have
+ * been deactivated since their session was checked. Returns the locked rows.
+ */
+const lockWithActor = async (
+  tx: Tx,
+  actor: Staff,
+  ids: readonly string[] = [],
+): Promise<MemberRow[]> => {
+  const rows = await lockMembers(tx, [actor.id, ...ids]);
+  if (!rows.find((row) => row.id === actor.id)?.active) throw new AppError('UNAUTHENTICATED');
+  return rows;
+};
+
+const auditRevoked = (tx: Tx, actor: Staff, inviteId: string, requestId?: string) =>
+  record(tx, {
+    actor: auditActor(actor),
+    action: 'staff_invite.revoked',
+    entity: { type: 'staff_invite', id: inviteId },
+    before: { status: 'open' },
+    after: { status: 'revoked' },
+    requestId,
+  });
+
+export const listMembers = async (db: Db, actor: Staff): Promise<Member[]> => {
+  if (actor.role !== 'admin') throw new AppError('FORBIDDEN');
+  return findMembers(db);
+};
+
+/**
+ * An admin deactivates or reactivates a staff member. Either way their sessions end. Deactivating
+ * also revokes the open invites they sent. Already in that state: nothing changes, no audit row.
+ * Nobody can deactivate themselves (CONFLICT), and the acting admin must still be active once both
+ * rows are locked, so there is always an active admin.
+ */
+export const setStaffActive = async (
+  db: Db,
+  actor: Staff,
+  input: { id: string; active: boolean; requestId?: string },
+): Promise<Member> => {
+  if (actor.role !== 'admin') throw new AppError('FORBIDDEN');
+  const { id, active, requestId } = input;
+  if (id === actor.id && !active) {
+    throw new AppError('CONFLICT', { message: 'You cannot deactivate your own account.' });
+  }
+
+  return withTx(db, async (tx) => {
+    const target = (await lockWithActor(tx, actor, [id])).find((row) => row.id === id);
+    if (!target) throw new AppError('NOT_FOUND');
+    if (target.active === active) return target;
+
+    await setMemberActive(tx, id, active);
+    await deleteSessionsOf(tx, id);
+    if (!active) {
+      for (const inviteId of await revokeInvitesSentBy(tx, id)) {
+        await auditRevoked(tx, actor, inviteId, requestId);
+      }
+    }
+    await record(tx, {
+      actor: auditActor(actor),
+      action: active ? 'staff_user.reactivated' : 'staff_user.deactivated',
+      entity: { type: 'staff_user', id },
+      before: { active: target.active },
+      after: { active },
+      requestId,
+    });
+    return { ...target, active };
+  });
+};
+
 // ---- Invites ---------------------------------------------------------------------------------
 
 export type Invite = { id: string; email: string; role: InvitableRole; expiresAt: string };
@@ -180,24 +271,17 @@ export const createInvite = async (
   if (!isInvitable(role)) throw new AppError('FORBIDDEN', { field: 'role' });
 
   const { token, tokenHash } = await newInviteToken();
-  const by = { type: 'staff', id: actor.id, role: actor.role } as const;
 
   const invite = await withTx(
     db,
     async (tx) => {
+      await lockWithActor(tx, actor);
       if (await staffEmailExists(tx, input.email)) {
         throw new AppError('EMAIL_TAKEN', { field: 'email' });
       }
       const revokedId = await revokeOpenInvite(tx, input.email);
       if (revokedId) {
-        await record(tx, {
-          actor: by,
-          action: 'staff_invite.revoked',
-          entity: { type: 'staff_invite', id: revokedId },
-          before: { status: 'open' },
-          after: { status: 'revoked' },
-          requestId: input.requestId,
-        });
+        await auditRevoked(tx, actor, revokedId, input.requestId);
       }
       const row = await insertInvite(tx, {
         email: input.email,
@@ -207,7 +291,7 @@ export const createInvite = async (
       });
       const created: Invite = { ...row, expiresAt: row.expiresAt.toISOString() };
       await record(tx, {
-        actor: by,
+        actor: auditActor(actor),
         action: 'staff_invite.created',
         entity: { type: 'staff_invite', id: created.id },
         after: { email: created.email, role: created.role, expiresAt: created.expiresAt },

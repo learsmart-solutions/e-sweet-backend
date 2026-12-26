@@ -66,7 +66,7 @@ Plate options are agreed as: every main dish takes **Protein** (required, exactl
 ## 5. Not built yet
 
 Asked for, not started:
-- Admin **Team** screen API: list staff, change role, deactivate and reactivate (never the last active admin; admins can't deactivate themselves; audited).
+- The rest of the admin **Team** screen API: change role (never the last active admin; audited). Listing, deactivating and reactivating staff are built (`/api/staff/members`); the admin app needs a screen for them.
 - Admin **Sales** report: `GET /api/admin/reports/sales` for up to 31 days, by product, in the shape of `e-sweet_admin/src/data/sales.js`.
 - Admin **Customers** API: masked phones, a WhatsApp redirect so the full number never reaches the browser, automations only between 10:00 and 18:00 (notes at the top of `e-sweet_admin/src/lib/customersApi.js`).
 - New **email design** for all customer emails (Figma "Auth" page, section 8), logo at `https://e-sweet.ng/email/logo.png`; and a plain-text part plus a DMARC record for `e-sweet.ng` so Outlook stops filing codes as junk.
