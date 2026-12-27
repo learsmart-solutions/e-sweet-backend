@@ -258,7 +258,11 @@
           "packUnitFeeKobo": { "type": "integer" },
           "deliveryFeeKobo": { "type": "integer" },
           "timezone": { "type": "string", "enum": ["Africa/Lagos"] },
-          "todayHours": { "$ref": "#/components/schemas/DayHours" }
+          "todayHours": { "$ref": "#/components/schemas/DayHours" },
+          "customPlateImage": {
+            "type": ["string", "null"],
+            "description": "The photo for a custom plate (\"Build your own plate\"). Null: none set, so use a photo of one of the dishes on it."
+          }
         },
         "required": [
           "open",
@@ -266,7 +270,8 @@
           "packUnitFeeKobo",
           "deliveryFeeKobo",
           "timezone",
-          "todayHours"
+          "todayHours",
+          "customPlateImage"
         ],
         "example": {
           "open": true,
@@ -274,7 +279,8 @@
           "packUnitFeeKobo": 20000,
           "deliveryFeeKobo": 100000,
           "timezone": "Africa/Lagos",
-          "todayHours": { "open": "10:00", "close": "21:00" }
+          "todayHours": { "open": "10:00", "close": "21:00" },
+          "customPlateImage": null
         }
       },
       "DayHours": {
@@ -781,14 +787,16 @@
             },
             "required": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
           },
-          "timezone": { "type": "string", "enum": ["Africa/Lagos"] }
+          "timezone": { "type": "string", "enum": ["Africa/Lagos"] },
+          "customPlateImage": { "type": ["string", "null"] }
         },
         "required": [
           "orderingPaused",
           "packUnitFeeKobo",
           "deliveryFeeKobo",
           "openingHours",
-          "timezone"
+          "timezone",
+          "customPlateImage"
         ]
       },
       "StorePatch": {
@@ -819,6 +827,12 @@
               "sat": { "$ref": "#/components/schemas/DayHours" }
             },
             "required": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+          },
+          "customPlateImage": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "format": "uri",
+            "description": "An https link to the photo. Uploads come later."
           }
         },
         "additionalProperties": false
@@ -2027,7 +2041,7 @@
     "/api/store": {
       "get": {
         "tags": ["Store"],
-        "summary": "Is the store open, paused, fees and today’s hours (public)",
+        "summary": "Is the store open, paused, fees, today’s hours and the custom plate photo (public)",
         "description": "Never cached: do not cache this response.",
         "responses": {
           "200": {
@@ -3921,7 +3935,7 @@
       "patch": {
         "tags": ["Admin: store"],
         "security": [{ "staffSession": [] }],
-        "summary": "Pause ordering, change fees or replace the opening hours",
+        "summary": "Pause ordering, or change fees, the opening hours or the custom plate photo",
         "requestBody": {
           "required": true,
           "content": {

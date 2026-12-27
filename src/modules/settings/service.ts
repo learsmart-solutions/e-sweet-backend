@@ -44,6 +44,7 @@ export const getStore = async (db: Executor, clock: Clock): Promise<Store> => {
     deliveryFeeKobo: row.deliveryFeeKobo,
     timezone: 'Africa/Lagos',
     todayHours: hours[lagosWeekdayAndMinutes(now).weekday],
+    customPlateImage: row.customPlateImageUrl,
   };
 };
 
@@ -74,6 +75,7 @@ const toAdminSettings = (row: StoreSettingsRow): AdminStoreSettings => ({
   deliveryFeeKobo: row.deliveryFeeKobo,
   openingHours: OpeningHoursSchema.parse(row.openingHours),
   timezone: 'Africa/Lagos',
+  customPlateImage: row.customPlateImageUrl,
 });
 
 /**
@@ -88,6 +90,7 @@ const auditSnapshot = (row: StoreSettingsRow): Record<string, unknown> => {
     deliveryFeeKobo: row.deliveryFeeKobo,
     openingHours: hours.success ? hours.data : row.openingHours,
     timezone: 'Africa/Lagos',
+    customPlateImage: row.customPlateImageUrl,
   };
 };
 
@@ -97,7 +100,7 @@ export const getStoreSettingsForAdmin = async (db: Executor): Promise<AdminStore
   return toAdminSettings(row);
 };
 
-/** Changes any of paused, fees and opening hours, with the audit row, in one transaction. */
+/** Changes any of paused, fees, opening hours and the custom plate photo, with the audit row, in one transaction. */
 export const updateStoreSettings = (
   db: Executor,
   actor: AuditActor,
@@ -114,6 +117,9 @@ export const updateStoreSettings = (
       ? {}
       : { deliveryFeeKobo: kobo(patch.deliveryFeeKobo) }),
     ...(patch.openingHours === undefined ? {} : { openingHours: patch.openingHours }),
+    ...(patch.customPlateImage === undefined
+      ? {}
+      : { customPlateImageUrl: patch.customPlateImage }),
   };
   return withTx(db, async (tx) => {
     const before = await lockStoreSettings(tx);

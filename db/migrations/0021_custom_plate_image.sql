@@ -1,0 +1,1 @@
+ALTER TABLE "store_settings" ADD COLUMN "custom_plate_image_url" text;

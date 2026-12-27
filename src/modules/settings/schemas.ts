@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { ImageUrl } from '../../shared/image-url';
 import { MAX_KOBO } from '../../shared/money';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -61,6 +62,14 @@ export const StoreSchema = z
     todayHours: DayHoursSchema.nullable().openapi({
       description: 'Today’s hours in Lagos time, or null if closed all day.',
     }),
+    customPlateImage: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'The photo for a custom plate ("Build your own plate"). Null: none set, so use a photo of ' +
+          'one of the dishes on it.',
+      }),
   })
   .openapi('Store', {
     example: {
@@ -70,6 +79,7 @@ export const StoreSchema = z
       deliveryFeeKobo: 100000,
       timezone: 'Africa/Lagos',
       todayHours: { open: '10:00', close: '21:00' },
+      customPlateImage: null,
     },
   });
 export type Store = z.infer<typeof StoreSchema>;
@@ -90,6 +100,7 @@ export const StorePatchBody = z
     packUnitFeeKobo: FeeKobo.optional(),
     deliveryFeeKobo: FeeKobo.optional(),
     openingHours: OpeningHoursSchema.optional(),
+    customPlateImage: ImageUrl.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: 'Send at least one field to change.',
@@ -104,6 +115,7 @@ export const AdminStoreSettingsSchema = z
     deliveryFeeKobo: z.number().int(),
     openingHours: OpeningHoursSchema,
     timezone: z.literal('Africa/Lagos'),
+    customPlateImage: z.string().nullable(),
   })
   .openapi('AdminStoreSettings');
 export type AdminStoreSettings = z.infer<typeof AdminStoreSettingsSchema>;
