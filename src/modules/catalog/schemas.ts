@@ -53,6 +53,9 @@ export const MenuItemSchema = z
       .string()
       .openapi({ description: 'The name of the category this item is listed under.' }),
     image: z.string().nullable(),
+    needsPack: z.boolean().openapi({
+      description: 'Whether a take-away pack is charged for each one (packUnitFeeKobo).',
+    }),
     soldOutToday: z.boolean().openapi({
       description: 'Sold out for the current Lagos day. Clears itself at Lagos midnight.',
     }),
@@ -88,6 +91,7 @@ export const MenuSchema = z.object({ categories: z.array(MenuCategorySchema) }).
             badge: 'Bestseller',
             category: 'Rice & Pasta',
             image: null,
+            needsPack: true,
             soldOutToday: false,
             optionGroups: [
               {

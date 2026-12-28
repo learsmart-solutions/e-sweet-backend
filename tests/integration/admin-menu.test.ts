@@ -237,6 +237,12 @@ describe('menu items', () => {
     });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { item: { needsPack: boolean } }).item.needsPack).toBe(false);
+    // The till reads it from the public menu when an attendant is signed in.
+    const menu = (await (await client.call('GET', '/menu')).json()) as {
+      categories: { items: { id: string; needsPack: boolean }[] }[];
+    };
+    const listed = menu.categories.flatMap((c) => c.items).find((i) => i.id === item.id);
+    expect(listed?.needsPack).toBe(false);
     const [, updated] = await auditRows(item.id);
     expect(updated).toMatchObject({
       action: 'menu_item.updated',

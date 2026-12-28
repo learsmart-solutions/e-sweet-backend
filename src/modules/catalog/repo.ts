@@ -15,6 +15,7 @@ export type MenuRow = {
   extraPortionPriceKobo: number | null;
   badge: string | null;
   imageUrl: string | null;
+  needsPack: boolean;
   soldOutOn: string | null;
 };
 
@@ -39,6 +40,7 @@ export const listActiveMenuRows = (db: Executor): Promise<MenuRow[]> =>
       extraPortionPriceKobo: menuItems.extraPortionPriceKobo,
       badge: menuItems.badge,
       imageUrl: menuItems.imageUrl,
+      needsPack: menuItems.needsPack,
       soldOutOn: menuItems.soldOutOn,
     })
     .from(menuItems)

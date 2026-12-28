@@ -15,6 +15,7 @@ const row = (over: Partial<MenuRow>): MenuRow => ({
   extraPortionPriceKobo: null,
   badge: null,
   imageUrl: null,
+  needsPack: true,
   soldOutOn: null,
   ...over,
 });
@@ -59,6 +60,14 @@ describe('buildMenu', () => {
       '2026-12-05',
     );
     expect(menu.categories[0]!.items.map((i) => i.customPlate)).toEqual([false, false, true]);
+  });
+
+  it('says which items need a take-away pack', () => {
+    const menu = buildMenu(
+      [true, false].map((needsPack) => row({ needsPack })),
+      '2026-12-05',
+    );
+    expect(menu.categories[0]!.items.map((i) => i.needsPack)).toEqual([true, false]);
   });
 
   it('returns no categories for an empty menu', () => {
