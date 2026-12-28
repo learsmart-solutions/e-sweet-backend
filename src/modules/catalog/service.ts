@@ -158,6 +158,7 @@ export const buildMenu = (
       badge: row.badge,
       category: row.categoryName,
       image: row.imageUrl,
+      needsPack: row.needsPack,
       soldOutToday: row.soldOutOn === today || optionGroups.some(cannotBeFilled),
       optionGroups,
     });
