@@ -36,7 +36,14 @@ export const lockStoreSettings = async (tx: Tx): Promise<StoreSettingsRow | unde
   (await tx.select().from(storeSettings).where(eq(storeSettings.id, 1)).for('update'))[0];
 
 export type SettingsChanges = Partial<
-  Pick<StoreSettingsRow, 'orderingPaused' | 'packUnitFeeKobo' | 'deliveryFeeKobo' | 'openingHours'>
+  Pick<
+    StoreSettingsRow,
+    | 'orderingPaused'
+    | 'packUnitFeeKobo'
+    | 'deliveryFeeKobo'
+    | 'openingHours'
+    | 'customPlateImageUrl'
+  >
 >;
 
 export const updateStoreSettingsRow = async (

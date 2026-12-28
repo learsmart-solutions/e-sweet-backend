@@ -9,7 +9,7 @@ const storeRoute = createRoute({
   method: 'get',
   path: '/store',
   tags: ['Store'],
-  summary: 'Is the store open, paused, fees and today’s hours (public)',
+  summary: 'Is the store open, paused, fees, today’s hours and the custom plate photo (public)',
   description: 'Never cached: do not cache this response.',
   responses: {
     200: { description: 'Store status.', content: { 'application/json': { schema: StoreSchema } } },
@@ -54,7 +54,7 @@ const adminStoreRouteDefs = (() => {
       ...base,
       method: 'patch',
       path: '/store',
-      summary: 'Pause ordering, change fees or replace the opening hours',
+      summary: 'Pause ordering, or change fees, the opening hours or the custom plate photo',
       request: { body: jsonBody(StorePatchBody) },
       responses: {
         200: { description: 'Changed. The public /store reflects it at once.', ...settings },

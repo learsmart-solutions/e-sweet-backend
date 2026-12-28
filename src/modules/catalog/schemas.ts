@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { ImageUrl } from '../../shared/image-url';
 import { MAX_KOBO } from '../../shared/money';
 
 export const MenuOptionSchema = z
@@ -151,12 +152,6 @@ const PriceKobo = z
   .max(MAX_KOBO)
   .openapi({ description: 'Integer kobo: ₦1,500 is 150000.', example: 250000 });
 const Badge = z.string().trim().min(1).max(30).nullable();
-const ImageUrl = z
-  .url()
-  .max(2048)
-  .refine((url) => url.startsWith('https://'), 'Use an https:// link.')
-  .nullable()
-  .openapi({ description: 'An https link to the photo. Uploads come later.' });
 
 const atLeastOneField = (value: object) => Object.keys(value).length > 0;
 const ONE_FIELD = { message: 'Send at least one field to change.' };

@@ -599,6 +599,42 @@ describe('store controls', () => {
     expect(row!.after).toMatchObject({ orderingPaused: true, deliveryFeeKobo: 150000 });
   });
 
+  it('sets the custom plate photo and takes it off; the public store shows it, audited', async () => {
+    const publicImage = async () =>
+      ((await (await client.call('GET', '/store')).json()) as { customPlateImage: string | null })
+        .customPlateImage;
+    expect(await publicImage()).toBeNull();
+
+    for (const image of ['https://images.esweet.test/plate.jpg', null]) {
+      const res = await client.call('PATCH', '/admin/store', {
+        cookie: adminCookie,
+        body: { customPlateImage: image },
+      });
+      expect(res.status).toBe(200);
+      // Only the photo changes.
+      expect(await res.json()).toMatchObject({ customPlateImage: image, packUnitFeeKobo: 40000 });
+      expect(await publicImage()).toBe(image);
+    }
+
+    const rows = (await auditRows('1')).filter((r) => r.actor_id === admin.id);
+    expect(rows.at(-2)!.after).toMatchObject({
+      customPlateImage: 'https://images.esweet.test/plate.jpg',
+    });
+    expect(rows.at(-1)!.after).toMatchObject({ customPlateImage: null });
+  });
+
+  it('refuses a custom plate photo that is not an https link', async () => {
+    const res = await client.call('PATCH', '/admin/store', {
+      cookie: adminCookie,
+      body: { customPlateImage: 'http://images.esweet.test/plate.jpg' },
+    });
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      field: 'customPlateImage',
+    });
+  });
+
   // A full, valid week: tests change one day so only that day can be the reason for a refusal.
   const week = {
     sun: null,

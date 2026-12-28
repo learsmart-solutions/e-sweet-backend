@@ -1,4 +1,13 @@
-import { bigint, boolean, check, integer, jsonb, pgTable, timestamp } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  check,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 /**
@@ -17,6 +26,8 @@ export const storeSettings = pgTable(
     // { mon: { open: "10:00", close: "21:00" } | null, tue: ..., ... } in Lagos time; null = closed.
     // Validated with Zod (OpeningHoursSchema) wherever it is read or written.
     openingHours: jsonb('opening_hours').notNull(),
+    // The photo for "Build your own plate", which isn't a menu item. Null: the site picks one.
+    customPlateImageUrl: text('custom_plate_image_url'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
