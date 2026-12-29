@@ -1336,9 +1336,8 @@
                 "portionIds": {
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
-                  "minItems": 1,
                   "maxItems": 10,
-                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. [] is a custom plate with no dish on it, only picks (just protein, or sides): menuItemId is then any dish with customPlate true whose groups offer them, and is not charged; at least one pick is needed, and each group's max applies but not its min. Left out or null: an ordinary line."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -1527,9 +1526,8 @@
                 "portionIds": {
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
-                  "minItems": 1,
                   "maxItems": 10,
-                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. [] is a custom plate with no dish on it, only picks (just protein, or sides): menuItemId is then any dish with customPlate true whose groups offer them, and is not charged; at least one pick is needed, and each group's max applies but not its min. Left out or null: an ordinary line."
                 },
                 "note": {
                   "type": ["string", "null"],
@@ -1627,9 +1625,8 @@
                 "portionIds": {
                   "type": ["array", "null"],
                   "items": { "type": "string", "format": "uuid" },
-                  "minItems": 1,
                   "maxItems": 10,
-                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. Left out or null: an ordinary line."
+                  "description": "Makes the line a custom plate: the dishes on it as menu item ids, one entry per portion (an id sent twice is two portions). Only dishes with customPlate true, each at its extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. optionIds may come from any of the dishes. The line comes back named \"Custom plate\", with the portions in options under groupLabel \"Portion\". One pack per plate. [] is a custom plate with no dish on it, only picks (just protein, or sides): menuItemId is then any dish with customPlate true whose groups offer them, and is not charged; at least one pick is needed, and each group's max applies but not its min. Left out or null: an ordinary line."
                 },
                 "note": {
                   "type": ["string", "null"],

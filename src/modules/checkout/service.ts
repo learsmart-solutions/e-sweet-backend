@@ -73,7 +73,10 @@ const closedMessage = (store: PricingStore) =>
  * Custom plates: a line with portionIds is built from portions, each at its dish's extra portion
  * price, with picks from any of those dishes' groups. No dish is charged at its full price, and the
  * plate takes one pack if any dish on it needs one. A dish that is off the menu, sold out today or
- * not offered by the portion is ITEM_UNAVAILABLE (field items.<i>.portionIds).
+ * not offered by the portion is ITEM_UNAVAILABLE (field items.<i>.portionIds). With portionIds []
+ * the plate is only picks (just protein, or sides), from the menuItemId dish's groups: it needs one
+ * at least, each group keeps its max but not its min, and that dish may be sold out, as it isn't on
+ * the plate.
  *
  * Counter lines only: ownPack counts no pack for the line, and extraPortionIds puts portions of
  * other dishes on the plate, each at that dish's extra portion price and in the same pack. An extra portion
@@ -110,7 +113,7 @@ const priceLines = (
 
   const byId = new Map(facts.items.map((item) => [item.id, item]));
   const lines = input.items.map((line, index) => {
-    if (line.portionIds?.length) return customPlate(byId, line, line.portionIds, index, today);
+    if (line.portionIds) return customPlate(byId, line, line.portionIds, index, today);
     const item = byId.get(line.menuItemId);
     if (!item || !item.listed || item.soldOutOn === today) {
       throw new AppError('ITEM_UNAVAILABLE', {
@@ -255,7 +258,10 @@ const extraPortions = (
 export const CUSTOM_PLATE_NAME = 'Custom plate';
 export const PORTION_LABEL = 'Portion';
 
-/** A plate built from portions: see priceCart. Repeated portions come back next to each other. */
+/**
+ * A plate built from portions, or with none, from picks alone: see priceCart. Repeated portions
+ * come back next to each other.
+ */
 const customPlate = (
   byId: ReadonlyMap<string, PricingItem>,
   line: QuoteInput['items'][number],
@@ -264,6 +270,7 @@ const customPlate = (
   today: string,
 ): Quote['lines'][number] => {
   const field = `items.${index}.portionIds`;
+  if (!portionIds.length) return picksOnlyPlate(byId, line, index, today);
   if (!portionIds.includes(line.menuItemId)) {
     throw new AppError('VALIDATION_ERROR', {
       field,
@@ -312,6 +319,44 @@ const customPlate = (
     quantity: line.quantity,
     lineTotalKobo: times(unitPrice, line.quantity) as number,
     needsPack: dishes.some(({ dish }) => dish.needsPack) && !line.ownPack,
+  };
+};
+
+/** A custom plate with no dish on it. The menuItemId dish only says what can be picked. */
+const picksOnlyPlate = (
+  byId: ReadonlyMap<string, PricingItem>,
+  line: QuoteInput['items'][number],
+  index: number,
+  today: string,
+): Quote['lines'][number] => {
+  const dish = byId.get(line.menuItemId);
+  if (!dish || !dish.listed || !canBePortion(dish.extraPortionPriceKobo)) {
+    throw new AppError('ITEM_UNAVAILABLE', {
+      field: `items.${index}.portionIds`,
+      message: 'This plate can no longer be ordered. Remove it and build it again.',
+    });
+  }
+  // A required protein goes with a dish; sides alone are fine without one.
+  const groups = dish.optionGroups.map((group) => ({ ...group, min: 0 }));
+  const options = [
+    ...pickedOptions('your plate', groups, line.optionIds ?? [], index, today),
+    ...extraPortions(byId, line.extraPortionIds ?? [], index, today),
+  ];
+  const unitPrice = sum(options.map((o) => kobo(o.priceKobo)));
+  // Nothing picked, or only ₦0 picks: an order line must cost something (order_items_price_chk).
+  if (unitPrice === 0) {
+    throw optionsError(index, 'Choose at least one protein or side for your plate.');
+  }
+  return {
+    menuItemId: dish.id,
+    name: CUSTOM_PLATE_NAME,
+    basePriceKobo: 0,
+    options,
+    note: line.note?.trim() || null,
+    unitPriceKobo: unitPrice as number,
+    quantity: line.quantity,
+    lineTotalKobo: times(unitPrice, line.quantity) as number,
+    needsPack: dish.needsPack && !line.ownPack,
   };
 };
 

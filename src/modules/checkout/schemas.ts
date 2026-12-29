@@ -19,7 +19,6 @@ export const CartLineSchema = z.object({
     }),
   portionIds: z
     .array(z.uuid())
-    .min(1)
     .max(10)
     .nullish()
     .openapi({
@@ -28,8 +27,11 @@ export const CartLineSchema = z.object({
         '(an id sent twice is two portions). Only dishes with customPlate true, each at its ' +
         'extraPortionPriceKobo. menuItemId must be one of them; its own price is not charged. ' +
         'optionIds may come from any of the dishes. The line comes back named "Custom plate", ' +
-        'with the portions in options under groupLabel "Portion". One pack per plate. Left out or ' +
-        'null: an ordinary line.',
+        'with the portions in options under groupLabel "Portion". One pack per plate. [] is a ' +
+        'custom plate with no dish on it, only picks (just protein, or sides): menuItemId is then ' +
+        'any dish with customPlate true whose groups offer them, and is not charged; at least one ' +
+        "pick is needed, and each group's max applies but not its min. Left out or null: an " +
+        'ordinary line.',
     }),
   note: z.string().trim().max(140).nullish().openapi({
     description:

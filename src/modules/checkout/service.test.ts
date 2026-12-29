@@ -664,13 +664,53 @@ describe('priceCart: custom plates', () => {
     });
   });
 
-  it('is read from web and counter lines alike, 1 to 10 portions', () => {
+  it('takes a plate of picks alone, with no dish charged, in one pack', () => {
+    const quote = built({ portionIds: [], optionIds: [TURKEY, DODO, TURKEY] });
+    expect(quote.lines[0]).toMatchObject({
+      menuItemId: PLATE,
+      name: 'Custom plate',
+      basePriceKobo: 0,
+      unitPriceKobo: 2 * 50000 + 50000,
+      needsPack: true,
+    });
+    expect(quote.lines[0]!.options.map((o) => o.name)).toEqual(['Turkey', 'Turkey', 'Dodo']);
+    expect(quote.packCount).toBe(1);
+    expect(built({ portionIds: [], optionIds: [TURKEY], ownPack: true }).packCount).toBe(0);
+  });
+
+  it('sells picks alone while the dish is sold out, and sides without a required protein', () => {
+    const strict = {
+      ...plate([{ ...protein, min: 1 }, sides]),
+      extraPortionPriceKobo: 60000,
+      soldOutOn: TODAY,
+    };
+    const quote = built({ portionIds: [], optionIds: [DODO] }, [...items, strict]);
+    expect(quote.lines[0]!.unitPriceKobo).toBe(50000);
+  });
+
+  it('refuses picks alone when there are none, too many, or the dish does not offer them', () => {
+    for (const optionIds of [undefined, [], [DODO, MOIN, EGG, SLAW], [CHICKEN, SUYA]]) {
+      expect(errorFrom(() => built({ portionIds: [], optionIds }))).toMatchObject({
+        code: 'OPTIONS_INVALID',
+        field: 'items.0.optionIds',
+      });
+    }
+    for (const over of [{ listed: false }, { extraPortionPriceKobo: null }]) {
+      const menu = [...items, { ...jollof, ...over }];
+      expect(errorFrom(() => built({ portionIds: [], optionIds: [TURKEY] }, menu))).toMatchObject({
+        code: 'ITEM_UNAVAILABLE',
+        field: 'items.0.portionIds',
+      });
+    }
+  });
+
+  it('is read from web and counter lines alike, up to 10 portions', () => {
     const line = (n: number) => [
       { menuItemId: PLATE, quantity: 1, portionIds: Array.from({ length: n }, () => PLATE) },
     ];
     expect(CartLinesSchema.parse(line(2))).toEqual(line(2));
     expect(CounterLinesSchema.parse(line(10))).toEqual(line(10));
-    expect(CartLinesSchema.safeParse(line(0)).success).toBe(false);
+    expect(CartLinesSchema.parse(line(0))).toEqual(line(0));
     expect(CartLinesSchema.safeParse(line(11)).success).toBe(false);
   });
 });
