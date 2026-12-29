@@ -224,6 +224,22 @@ describe('POST /api/counter/orders', () => {
     }
   });
 
+  it('refuses a plate with no dish and nothing picked', async () => {
+    const items = [{ menuItemId: ID.jollof, quantity: 1, portionIds: [] }];
+    await conn.client.query(
+      'update menu_items set extra_portion_price_kobo = 60000 where id = $1',
+      [ID.jollof],
+    );
+    try {
+      expect((await enter('attendant', { ...pickupBody, items })).status).toBe(422);
+    } finally {
+      await conn.client.query(
+        'update menu_items set extra_portion_price_kobo = null where id = $1',
+        [ID.jollof],
+      );
+    }
+  });
+
   it("charges an extra portion at the dish's extra portion price once one is set", async () => {
     const setPrice = (kobo: number | null) =>
       conn.client.query('update menu_items set extra_portion_price_kobo = $2 where id = $1', [
